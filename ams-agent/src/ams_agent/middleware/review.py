@@ -36,8 +36,8 @@ from ams_agent.config import (
     TODAY,
 )
 from ams_agent.config import REVIEWER as REVIEW_MODEL
+from ams_agent.middleware.resilience import answered_by
 from ams_agent.models import chat_model
-from ams_agent.resilience import answered_by
 
 log = logging.getLogger(__name__)
 

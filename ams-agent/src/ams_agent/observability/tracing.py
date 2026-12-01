@@ -2,7 +2,8 @@
 
 In:  run_config(employee_id, chat_id, traced, ...) for each agent run.
 Out: the run's config (with a Langfuse handler when traced); score(),
-     unscore(), flush(); sync_prices() (`python -m ams_agent.tracing`).
+     unscore(), flush(); sync_prices()
+     (`uv run python -m ams_agent.observability.tracing`).
 
 How: our Handler sets step types (STEP_TYPES) and hides counter checks
 (QUIET_STEPS); anything not traced sends nothing.

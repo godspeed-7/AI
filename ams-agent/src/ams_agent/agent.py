@@ -22,7 +22,6 @@ from langchain_anthropic.middleware import AnthropicPromptCachingMiddleware
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.store.memory import InMemoryStore
 
-from ams_agent.budget import brakes
 from ams_agent.config import (
     AGENT,
     PROMPT_CACHE_TTL,
@@ -34,14 +33,15 @@ from ams_agent.config import (
 )
 from ams_agent.context import Context, about_asker
 from ams_agent.memory import preferences
+from ams_agent.middleware.budget import brakes
+from ams_agent.middleware.output_check import CANARY, PromptLeakCheck
+from ams_agent.middleware.resilience import recovery
+from ams_agent.middleware.review import AnswerReview
+from ams_agent.middleware.topic_guard import TopicGuard
 from ams_agent.models import chat_model
-from ams_agent.output_check import CANARY, PromptLeakCheck
 from ams_agent.permissions import offer_by_role
-from ams_agent.resilience import recovery
-from ams_agent.review import AnswerReview
 from ams_agent.scope import TOPICS
-from ams_agent.tools import TOOLS
-from ams_agent.topic_guard import TopicGuard
+from ams_agent.tools.records import TOOLS
 
 SYSTEM_PROMPT = f"""\
 You are the AMS HR assistant. You help the signed-in AMS employee with:

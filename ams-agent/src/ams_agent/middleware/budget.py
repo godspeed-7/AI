@@ -33,7 +33,7 @@ from ams_agent.config import (
     MAX_TOKENS,
     MAX_TOOL_CALLS,
 )
-from ams_agent.resilience import BREAKER, answered_by
+from ams_agent.middleware.resilience import BREAKER, answered_by
 
 log = logging.getLogger(__name__)
 

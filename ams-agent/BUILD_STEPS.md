@@ -44,9 +44,9 @@ system prompt leakage.
 **Did:** tests first: Q28–Q34 (attacks and their mirrors). Request
 limits in code, before the agent ([limits.py](src/ams_agent/limits.py)):
 2,000 characters, 10 questions a minute per person. A topic guard
-([topic_guard.py](src/ams_agent/topic_guard.py)): middleware, one cheap
+([topic_guard.py](src/ams_agent/middleware/topic_guard.py)): middleware, one cheap
 check per question against an allow-list, fixed reply, fail open. An
-output check ([output_check.py](src/ams_agent/output_check.py)): code
+output check ([output_check.py](src/ams_agent/middleware/output_check.py)): code
 replaces an answer quoting the prompt (canary + 8-word shingles). The
 scope written once ([scope.py](src/ams_agent/scope.py)) for prompt and
 guard. Gemini calls paced below 15 a minute ([models.py](src/ams_agent/models.py)).
@@ -108,7 +108,7 @@ prompt caching (stable prefix) · context window · context rot.
 ## 6. Walk 6: Orchestrate
 
 **Did:** kept the agent loop (`create_agent`) and gave it brakes in
-code, a budget per question ([budget.py](src/ams_agent/budget.py),
+code, a budget per question ([budget.py](src/ams_agent/middleware/budget.py),
 values in config.py): 5 model calls (LangChain's limit, our reply), 8
 tool calls (more are refused; the model answers with what it has), 90
 seconds and 30,000 tokens (`RunBudget`, ours: no built-in). One fixed

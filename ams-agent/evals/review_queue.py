@@ -17,7 +17,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 
 from ams_agent.config import CANDIDATES, QUESTIONS, REVIEW_SAMPLE
-from ams_agent.quality import connect
+from ams_agent.observability.quality import connect
 
 
 def queue(days: int) -> list[dict]:

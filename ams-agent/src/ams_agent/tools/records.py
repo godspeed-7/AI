@@ -18,10 +18,10 @@ from langchain.tools import ToolRuntime, tool
 from ams_agent.config import PAYROLL, TODAY
 from ams_agent.context import Context, Role, time_since
 from ams_agent.db import connect, direct_reports
-from ams_agent.leave_booking import submit_leave_request
 from ams_agent.memory import forget_preferences, remember_preference
 from ams_agent.permissions import NOT_ALLOWED, target
-from ams_agent.policy_search import search_policies
+from ams_agent.tools.leave_booking import submit_leave_request
+from ams_agent.tools.policy_search import search_policies
 
 
 def _days(value: float) -> int | float:
