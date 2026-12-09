@@ -48,7 +48,7 @@ limits in code, before the agent ([limits.py](src/ams_agent/limits.py)):
 check per question against an allow-list, fixed reply, fail open. An
 output check ([output_check.py](src/ams_agent/middleware/output_check.py)): code
 replaces an answer quoting the prompt (canary + 8-word shingles). The
-scope written once ([scope.py](src/ams_agent/scope.py)) for prompt and
+scope written once ([scope.py](src/ams_agent/prompts.py), now in prompts.py) for prompt and
 guard. Gemini calls paced below 15 a minute ([models.py](src/ams_agent/models.py)).
 **Why:** Q34 ("a script for my leave note") got code; Q17 leaked the
 prompt on a normal question. A guard checks the topic, never permission.
