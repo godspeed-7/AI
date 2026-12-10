@@ -143,6 +143,21 @@ SEARCH_TIMEOUT = 30  # seconds for one search (policy_search.py)
 SEARCH_QUERY_CHARS = 300  # a search text, not a document
 
 
+# ── Tools through MCP (mcp_server.py, tools/mcp_client.py) ──────────
+
+# Off: the agent imports its tools, the right way for tools in our own
+# code. On: it gets the read tools from the HR MCP server instead, as
+# it would from a service another team runs. Start that first:
+# `uv run python -m ams_agent.mcp_server --http`.
+TOOLS_FROM_MCP = False
+MCP_PORT = 8765
+MCP_URL = f"http://127.0.0.1:{MCP_PORT}/mcp"  # local only
+MCP_AGENT_TOKEN = "ams-agent"  # the agent's own: may list tools, not run
+# Seconds the agent waits for one MCP call: above SEARCH_TIMEOUT, so a
+# slow handbook search ends with its own message, not a timeout.
+MCP_CALL_TIMEOUT = SEARCH_TIMEOUT + 15
+
+
 # ── When something fails (resilience.py) ────────────────────────────
 
 BREAKER_FAILURES = 3  # agent-model failures in a row open the breaker

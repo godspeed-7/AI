@@ -2,7 +2,8 @@
 
 In:  the asker's Context and who the question is about (none, ID, name).
 Out: target() -> (employee_id, None) or (None, a reply for the model);
-     offer_by_role, which hides tools the asker's roles can't use.
+     may_use(), and offer_by_role, which hides tools the asker's roles
+     can't use.
 
 How: own records for all, your reports' for managers, everyone's for
 hr (Employee 9.5). Not allowed and unknown get the same reply.
@@ -56,10 +57,15 @@ def target(context: Context, employee: str | None) -> tuple:
 TOOL_ROLES = {"get_team": {Role.MANAGER}}
 
 
+def may_use(context: Context, tool_name: str) -> bool:
+    """True if the asker's roles may be offered this tool."""
+    return bool(context.roles & TOOL_ROLES.get(tool_name, context.roles))
+
+
 @wrap_model_call
 def offer_by_role(request: ModelRequest, handler):
     """Before each model call: drop the tools the asker's roles can't use."""
-    roles = request.runtime.context.roles
+    context = request.runtime.context
     tools = [t for t in request.tools
-             if roles & TOOL_ROLES.get(getattr(t, "name", ""), roles)]
+             if may_use(context, getattr(t, "name", ""))]
     return handler(request.override(tools=tools))

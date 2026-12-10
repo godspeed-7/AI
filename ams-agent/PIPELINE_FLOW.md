@@ -144,3 +144,40 @@ about 4 model calls and **$0.0011** per question; $0.053 for the run.
 | Booking Confirm | the person clicks | `confirm` column in questions.csv |
 | Checks after ⑧ | background checks + thumbs | graded by code (+ judge with `--judge`) |
 | Langfuse | one trace per question, env `development` | full runs only: one experiment, env `sdk-experiment` |
+
+---
+
+## 6. MCP: our tools for outside apps, and our agent as a client
+
+[mcp_server.py](src/ams_agent/mcp_server.py) publishes the read tools
+over MCP. An outside app's own model picks the tools and writes the
+answer, so none of steps ① to ⑧ run: only the tool calls (④h) and
+their permission checks.
+
+| | Our app | Through MCP |
+|---|---|---|
+| Who is asking | sign-in → `context_for` | stdio: `AMS_EMPLOYEE_ID`; HTTP: each request's login token → `context_for` |
+| Tools | all 15 | the 12 in `READ_TOOLS` (`get_team`: managers only, `may_use`) |
+| Permission check | `permissions.target()` | the same |
+| Instructions | `SYSTEM_PROMPT` + asker line | `MCP_INSTRUCTIONS` ([prompts.py](src/ams_agent/prompts.py)) + `asker_facts` |
+| Booking, preferences | yes | no: booking needs our Confirm pause; preferences need our store |
+| Guard, reviewer, output check, tracing | yes | no: the outside app answers |
+
+Two ways to run it:
+
+- **stdio**, for an app on this laptop (Claude Code): the app starts it,
+  one person per process.
+  `AMS_EMPLOYEE_ID=AMS-1015 uv run python -m ams_agent.mcp_server`
+- **HTTP**, one service for everyone at `MCP_URL` (127.0.0.1 only):
+  `uv run python -m ams_agent.mcp_server --http`. Each request carries a
+  login token (`Authorization: Bearer ...`). Dev tokens (`DevTokens`):
+  an employee ID is that person's token, and `MCP_AGENT_TOKEN` may list
+  the tools but not run them. In production, the company login would
+  sign the tokens and `DevTokens` would check the signature.
+
+**Our agent as an MCP client** (`TOOLS_FROM_MCP`, off by default):
+[tools/mcp_client.py](src/ams_agent/tools/mcp_client.py) lists the
+read tools from the HTTP server and sends each call with the asker's
+token. Booking and preferences stay imported. It's off because, for
+tools in our own code, importing is simpler and faster; MCP pays off
+for tools another team or company runs. Start the HTTP server first.

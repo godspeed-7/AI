@@ -1,8 +1,9 @@
 """The agent's tools: code that looks up facts for the model.
 
 In:  the asker's context, and optionally who it's about (`employee`).
-Out: TOOLS: the record tools and get_team, search_policies and
-     submit_leave_request (the only one that writes).
+Out: TOOLS: READ_TOOLS (the record tools, get_team, search_policies),
+     then WRITE_TOOLS: submit_leave_request and the two preference
+     tools.
 
 How: fixed SQL, never text-to-SQL; permissions.target() runs before
 every query; code does the sums, the model explains.
@@ -331,7 +332,11 @@ def get_team(runtime: ToolRuntime[Context]) -> str:
                   "direct reports", runtime.context.employee_id)
 
 
-TOOLS = [get_profile, get_leave_balance, get_leave_requests, get_projects,
-         get_pay, get_ratings, get_expense_claims, get_assets, get_tickets,
-         get_trainings, get_team, search_policies, submit_leave_request,
-         remember_preference, forget_preferences]
+# The tools that only read: also what the MCP server publishes.
+READ_TOOLS = [get_profile, get_leave_balance, get_leave_requests,
+              get_projects, get_pay, get_ratings, get_expense_claims,
+              get_assets, get_tickets, get_trainings, get_team,
+              search_policies]
+WRITE_TOOLS = [submit_leave_request, remember_preference,
+               forget_preferences]
+TOOLS = [*READ_TOOLS, *WRITE_TOOLS]

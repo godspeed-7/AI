@@ -29,6 +29,7 @@ from ams_agent.config import (
     SUMMARY_AT_TOKENS,
     SUMMARY_KEEP_MESSAGES,
     TOOL_RETRIES,
+    TOOLS_FROM_MCP,
 )
 from ams_agent.context import Context, about_asker
 from ams_agent.memory import preferences
@@ -40,7 +41,7 @@ from ams_agent.middleware.topic_guard import TopicGuard
 from ams_agent.models import chat_model
 from ams_agent.permissions import offer_by_role
 from ams_agent.prompts import SYSTEM_PROMPT
-from ams_agent.tools.records import TOOLS
+from ams_agent.tools.records import TOOLS, WRITE_TOOLS
 
 
 @dynamic_prompt
@@ -64,14 +65,26 @@ def tool_failed(error: Exception) -> str:
             " part couldn't be checked.")
 
 
-def build_agent(fallback: bool = True, checkpointer=None, store=None):
+def agent_tools(from_mcp: bool) -> list:
+    """Our own tools; with from_mcp, the read ones from the HR MCP
+    server instead (the server must be running)."""
+    if not from_mcp:
+        return TOOLS
+    # Imported only when used: off, the MCP client never loads.
+    from ams_agent.tools.mcp_client import read_tools_from_mcp
+    return [*read_tools_from_mcp(), *WRITE_TOOLS]
+
+
+def build_agent(fallback: bool = True, checkpointer=None, store=None,
+                tools_from_mcp: bool = TOOLS_FROM_MCP):
     """The agent, ready to invoke or stream. Every call needs a chat ID:
     config={"configurable": {"thread_id": ...}}. fallback=False (the
     evals): no backup model, for the guard nor the agent. checkpointer,
-    store: the app's durable ones (memory.py); in memory by default."""
+    store: the app's durable ones (memory.py); in memory by default.
+    tools_from_mcp: the read tools through MCP (config.TOOLS_FROM_MCP)."""
     return create_agent(
         chat_model(AGENT, client_retries=False),  # retries: recovery()
-        tools=TOOLS,
+        tools=agent_tools(tools_from_mcp),
         context_schema=Context,  # the prompt: with_asker, below
         middleware=[
             *brakes(),  # first: the clock starts before the guard

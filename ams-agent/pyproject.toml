@@ -9,8 +9,10 @@ dependencies = [
     "langchain-anthropic>=1.7.13",
     "langchain-google-genai>=4.4.3",
     "langchain-ollama>=1.2.0",
+    "mcp>=2.3.0",
     "python-dotenv>=1.2.4",
     "streamlit>=1.67.0",
+    "uvicorn>=0.54.0",
 ]
 
 [build-system]
