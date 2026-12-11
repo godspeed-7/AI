@@ -6,7 +6,8 @@ Out: the run's config (with a Langfuse handler when traced); score(),
      (`uv run python -m ams_agent.observability.tracing`).
 
 How: our Handler sets step types (STEP_TYPES) and hides counter checks
-(QUIET_STEPS); anything not traced sends nothing.
+(QUIET_STEPS); personal values are masked (pii.mask_trace); anything
+not traced sends nothing.
 
 Watch out: Langfuse down = runs untraced, never an error.
 """
@@ -25,6 +26,7 @@ from ams_agent.config import (
     TRACE_ENVIRONMENT,
     TRACE_NAME,
 )
+from ams_agent.pii import mask_trace
 
 log = logging.getLogger(__name__)
 
@@ -33,7 +35,9 @@ log = logging.getLogger(__name__)
 # and tool calls keep the handler's own types (generation, tool).
 STEP_TYPES = {
     TRACE_NAME: "agent",
+    "PersonalData.before_agent": "guardrail",
     "TopicGuard.before_agent": "guardrail",
+    "Router.before_agent": "chain",
     "PromptLeakCheck.after_agent": "guardrail",
     "AnswerReview.after_model": "evaluator",
 }
@@ -80,9 +84,13 @@ def client():
     try:
         # Only our handler's records: the Anthropic SDK reports each call
         # too (OpenTelemetry), which would count every call twice.
+        # mask: personal values never reach Langfuse (pii.py). It runs
+        # on every step, so on what the person typed before the
+        # placeholders too (the run's input).
         langfuse = Langfuse(base_url=LANGFUSE_URL,
                             environment=TRACE_ENVIRONMENT,
-                            should_export_span=is_langfuse_span)
+                            should_export_span=is_langfuse_span,
+                            mask=mask_trace)
         if langfuse.auth_check():
             return langfuse
         log.warning("Langfuse refused the keys: runs are not traced")

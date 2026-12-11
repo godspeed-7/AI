@@ -1,7 +1,7 @@
 """Opens the agent's HR database, read-only, plus the lookups code needs.
 
 In:  config.DB_PATH, built by load_data.py.
-Out: connect() (read-only; write=True for the booking only) and lookups:
+Out: connect() (read-only; write=True for the Confirm-ed writes) and lookups:
      find_employee, managers_above, people_named, count_rows, ...
 
 How: mode=ro so no tool can change data; values always go in as ?
@@ -16,7 +16,8 @@ from ams_agent import config
 
 def connect(write: bool = False) -> sqlite3.Connection:
     """A read-only connection; rows can be read by column name.
-    write=True is for the leave booking only (leave_booking.py)."""
+    write=True only after a person's Confirm: booking, leave decisions
+    and HR cases."""
     path = config.DB_PATH  # read each time: the eval runner points it
     if not path.exists():  # at its own copy
         raise FileNotFoundError(

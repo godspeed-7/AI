@@ -6,7 +6,7 @@ Out: the employee's chat: each step as it finishes, then the answer,
      with thumbs up / down.
 
 How: sign-in fixes who is asking (context.py); each question passes
-limits.py, then runs the agent. A booking pauses for Confirm / Cancel.
+limits.py, then runs the agent. A write pauses for Confirm / Cancel.
 
 Watch out: dev-only sign-in, no password (production: SSO, st.login).
 """
@@ -28,6 +28,7 @@ from ams_agent.limits import RateLimiter, too_long
 from ams_agent.memory import (
     chat_id,
     delete_old_chats,
+    hidden_values,
     history,
     new_chat,
     open_memory,
@@ -42,6 +43,7 @@ from ams_agent.middleware.topic_guard import is_guard_reply
 from ams_agent.observability.quality import delete_old as delete_old_answers
 from ams_agent.observability.quality import feedback, record
 from ams_agent.observability.tracing import new_trace_id, run_config
+from ams_agent.pii import restore
 from ams_agent.respond import error_message, for_person
 from ams_agent.tools.policy_search import warm_up
 
@@ -127,6 +129,8 @@ def read_update(node: str, change) -> tuple[list, list[str]]:
         return [], ["⏸️ Waiting for your Confirm or Cancel"]
     if node.startswith("TopicGuard") and not change:
         return [], ["✅ Topic check: on-topic"]  # let through: no message
+    if node.startswith("Router") and isinstance(change, dict):
+        return [], [f"🧭 Route: {', '.join(change.get('route', []))}"]
     messages = change.get("messages", []) if isinstance(change, dict) else []
     return messages, [step for m in messages for step in steps_of(m)]
 
@@ -203,9 +207,11 @@ def run(payload, turn: dict) -> None:
         if paused:  # shown as Confirm / Cancel on the next rerun
             st.session_state.pending = {"ask": paused, "turn": turn}
             st.rerun()
-        # Names back in, for the screen only; the chat keeps IDs.
-        turn["answer"] = for_person(
-            final_answer(new) or "Sorry, I couldn't answer that.")
+        # Names and typed values back in, for the screen only; the chat
+        # keeps IDs and placeholders.
+        hidden = hidden_values(agent(), context.employee_id)
+        turn["answer"] = for_person(restore(
+            final_answer(new) or "Sorry, I couldn't answer that.", hidden))
         st.markdown(turn["answer"])
         # Kept for review, checked in the background.
         turn["row"] = record(st.session_state.context.employee_id,
@@ -289,7 +295,7 @@ def chat_screen() -> None:
                 thumbs(turn)
     if "pending" in st.session_state:  # a booking waiting for a yes
         confirm_box()
-        st.chat_input("Confirm or cancel the booking first", disabled=True)
+        st.chat_input("Confirm or cancel first", disabled=True)
         return
     question = st.chat_input("Ask about your HR records",
                              max_chars=MAX_MESSAGE_CHARS)

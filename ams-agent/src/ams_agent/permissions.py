@@ -54,7 +54,13 @@ def target(context: Context, employee: str | None) -> tuple:
 
 
 # A tool listed here is offered only to these roles; others go to all.
-TOOL_ROLES = {"get_team": {Role.MANAGER}}
+TOOL_ROLES = {
+    "get_team": {Role.MANAGER},
+    "get_requests_to_approve": {Role.MANAGER},
+    "decide_leave_requests": {Role.MANAGER},
+    "get_open_cases": {Role.HR},
+    "close_hr_case": {Role.HR},
+}
 
 
 def may_use(context: Context, tool_name: str) -> bool:

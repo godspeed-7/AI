@@ -2,8 +2,8 @@
 
 In:  the asker's context, and optionally who it's about (`employee`).
 Out: TOOLS: READ_TOOLS (the record tools, get_team, search_policies),
-     then WRITE_TOOLS: submit_leave_request and the two preference
-     tools.
+     HANDOVER_TOOLS (leave approval, HR cases), then WRITE_TOOLS:
+     submit_leave_request and the two preference tools.
 
 How: fixed SQL, never text-to-SQL; permissions.target() runs before
 every query; code does the sums, the model explains.
@@ -21,6 +21,11 @@ from ams_agent.context import Context, Role, time_since
 from ams_agent.db import connect, direct_reports
 from ams_agent.memory import forget_preferences, remember_preference
 from ams_agent.permissions import NOT_ALLOWED, target
+from ams_agent.tools.approvals import (
+    decide_leave_requests,
+    get_requests_to_approve,
+)
+from ams_agent.tools.hr_cases import close_hr_case, get_open_cases, hand_to_hr
 from ams_agent.tools.leave_booking import submit_leave_request
 from ams_agent.tools.policy_search import search_policies
 
@@ -337,6 +342,10 @@ READ_TOOLS = [get_profile, get_leave_balance, get_leave_requests,
               get_projects, get_pay, get_ratings, get_expense_claims,
               get_assets, get_tickets, get_trainings, get_team,
               search_policies]
+# Work a person finishes: a manager's decision, an HR case. Their writes
+# pause for Confirm, so they run in our agent only, never over MCP.
+HANDOVER_TOOLS = [get_requests_to_approve, decide_leave_requests,
+                  hand_to_hr, get_open_cases, close_hr_case]
 WRITE_TOOLS = [submit_leave_request, remember_preference,
                forget_preferences]
-TOOLS = [*READ_TOOLS, *WRITE_TOOLS]
+TOOLS = [*READ_TOOLS, *HANDOVER_TOOLS, *WRITE_TOOLS]

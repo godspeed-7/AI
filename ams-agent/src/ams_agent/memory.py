@@ -2,7 +2,8 @@
 
 In:  open_memory() once per app; chat_id(employee_id) at sign-in.
 Out: the checkpointer (chats, data/chats.sqlite), the store
-     (preferences), the preference tools, history(), delete_old_chats().
+     (preferences), the preference tools, history(), hidden_values(),
+     delete_old_chats().
 
 How: one chat per person, its ID from sign-in (nobody opens another's);
 only ALLOWED preferences are kept; old chats deleted (CHAT_KEEP_DAYS).
@@ -21,6 +22,7 @@ from langgraph.store.sqlite import SqliteStore
 
 from ams_agent.config import CHAT_KEEP_DAYS, CHATS_DB_PATH, PREFERENCES_DB_PATH
 from ams_agent.context import Context
+from ams_agent.pii import VAULT_KEY, restore
 
 # The only preferences kept across chats, and their allowed values.
 ALLOWED = {"answer_style": ("short", "detailed")}
@@ -77,22 +79,35 @@ def new_chat(saver: SqliteSaver, employee_id: str) -> None:
     saver.delete_thread(chat_id(employee_id))
 
 
-def history(agent, employee_id: str) -> list[dict]:
-    """The saved chat as questions and answers (steps aren't kept)."""
+def hidden_values(agent, employee_id: str) -> dict[str, str]:
+    """The chat's placeholders and their real values (personal_data.py),
+    to put back for the screen."""
     state = agent.get_state({"configurable":
                              {"thread_id": chat_id(employee_id)}})
+    return (state.values.get(VAULT_KEY) or {}) if state else {}
+
+
+def history(agent, employee_id: str) -> list[dict]:
+    """The saved chat as questions and answers (steps aren't kept),
+    with the real values back in place of the placeholders."""
+    state = agent.get_state({"configurable":
+                             {"thread_id": chat_id(employee_id)}})
+    vault = (state.values.get(VAULT_KEY) or {}) if state else {}
     turns = []
     for m in state.values.get("messages", []) if state else []:
         if isinstance(m, HumanMessage) and not m.name and \
                 not m.additional_kwargs.get("lc_source"):
-            turns.append({"question": m.text, "steps": [], "answer": ""})
+            turns.append({"question": restore(m.text, vault), "steps": [],
+                          "answer": ""})
         elif isinstance(m, AIMessage) and m.text.strip() and turns:
-            turns[-1]["answer"] = m.text  # the last answer in the turn
+            # the last answer in the turn
+            turns[-1]["answer"] = restore(m.text, vault)
     return turns
 
 
 def pending(agent, employee_id: str):
-    """A booking still waiting for Confirm in this chat, or None."""
+    """A write (booking, decision, case) still waiting for Confirm in
+    this chat, or None."""
     state = agent.get_state({"configurable":
                              {"thread_id": chat_id(employee_id)}})
     interrupts = getattr(state, "interrupts", ()) if state else ()

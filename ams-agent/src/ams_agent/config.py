@@ -106,6 +106,10 @@ GUARD = Model("anthropic", HAIKU, timeout=20, retries=2,
 # thinking, for the same reasons as the guard.
 REVIEWER = Model("anthropic", HAIKU, timeout=30, retries=2,
                  thinking="disabled", price=HAIKU_PRICE, max_output=2_000)
+# The router (router.py): picks the question's routes, when ROUTING is
+# on. No thinking, for the same reasons as the guard.
+ROUTER = Model("anthropic", HAIKU, timeout=20, retries=2,
+               thinking="disabled", price=HAIKU_PRICE, max_output=1_000)
 # Summarises the old part of a long chat.
 SUMMARY = AGENT
 # The backup when the agent's or the guard's model keeps failing
@@ -125,6 +129,7 @@ JOBS = {
     "agent": (AGENT, "tools + answer; ~2 calls a question"),
     "guard": (GUARD, "on-topic check; every question"),
     "reviewer": (REVIEWER, "checks each draft answer"),
+    "router": (ROUTER, "picks the tools' routes (ROUTING on only)"),
     "summary": (SUMMARY, "long chats only (the app)"),
     "backup": (BACKUP, "only when a call fails (the app)"),
     "judge": (JUDGE, "evals with --judge only"),
@@ -176,6 +181,89 @@ REVIEW_ROUNDS = 1  # the reviewer's extra rounds, at most
 # follow-up's facts count as backed; a cap, so long chats stay cheap.
 REVIEW_EARLIER_TURNS = 2
 LEAK_WORDS = 8  # output check: words in a row that quote the prompt
+
+# Personal data (pii.py): what is swapped for a placeholder before any
+# model sees it, and its label ("[PHONE_1]"). Names and employee IDs
+# stay: the tools need them, and our model provider is a contracted
+# processor. Presidio's names for the kinds, then ours.
+PII_KINDS = {
+    "PHONE_NUMBER": "PHONE",
+    "EMAIL_ADDRESS": "EMAIL",
+    "CREDIT_CARD": "CARD",
+    "US_SSN": "SSN",
+    "US_BANK_NUMBER": "BANK_ACCOUNT",  # any 8-17 digits near "account"
+    "IN_PAN": "PAN",
+    "IN_AADHAAR": "AADHAAR",
+    "IN_UAN": "UAN",
+}
+PII_MIN_SCORE = 0.4  # Presidio's confidence, 0-1: a bare phone is 0.4
+PII_PHONE_REGIONS = ("IN", "US")  # where our offices are
+PII_SPACY_MODEL = "en_core_web_sm"  # words only: no names to find
+
+# Intent routing (router.py): one call sorts the question into routes,
+# and the agent sees only those routes' tools. Off: every question sees
+# every tool, which is the usual choice at our size (about 20 tools) and
+# keeps the prompt cache whole. On, to compare the two in the evals.
+ROUTING = False
+MAX_ROUTES = 2  # a two-part question gets both; more -> general
+# Any question may need these: a rule, a person, the asker's record, or
+# (managers only: the role filter) their team, to find a colleague.
+ALWAYS_TOOLS = ("get_profile", "search_policies", "hand_to_hr", "get_team")
+
+
+@dataclass(frozen=True)
+class Route:
+    about: str  # what the router reads to pick it
+    tools: tuple[str, ...] | None  # added to ALWAYS_TOOLS; None = every tool
+
+
+ROUTES = {
+    "leave": Route(
+        about="leave balances and requests, booking leave, holidays, also"
+              " a colleague's; e.g. 'How many sick days do I have?'",
+        tools=("get_leave_balance", "get_leave_requests",
+               "submit_leave_request")),
+    "pay": Route(
+        about="pay, salary history, raises, bonus, performance ratings;"
+              " e.g. 'When was my last raise?'",
+        tools=("get_pay", "get_ratings")),
+    "expenses": Route(
+        about="expense claims, travel, allowances, corporate card;"
+              " e.g. 'Was my Pune hotel claim paid?'",
+        tools=("get_expense_claims",)),
+    "equipment_it": Route(
+        about="laptop, phone and other equipment, IT access, service desk"
+              " tickets; e.g. 'When is my laptop due for a refresh?'",
+        tools=("get_assets", "get_tickets")),
+    "projects_training": Route(
+        about="projects, clients, ODC access, trainings and their due"
+              " dates; e.g. 'Which trainings are overdue?'",
+        tools=("get_projects", "get_trainings",
+               "get_tickets")),  # ODC access is granted by ticket
+    "profile_policy": Route(
+        about="their job, grade, office, status, probation, notice period"
+              " and last day, or a handbook rule alone; e.g. 'What is the"
+              " notice period?'",
+        tools=()),
+    "team": Route(
+        about="a manager's team, and leave requests waiting for their"
+              " approval; e.g. 'Approve LR-0189'",
+        tools=("get_team", "get_requests_to_approve",
+               "decide_leave_requests")),
+    "hr_case": Route(
+        about="talking to a person in People Operations, and for HR the"
+              " open cases; e.g. 'I want to talk to someone in HR'",
+        tools=("get_open_cases", "close_hr_case")),
+    "preferences": Route(
+        about="how the assistant should answer (shorter, more detail) and"
+              " what it remembers about them",
+        tools=("remember_preference", "forget_preferences")),
+    # Unsure, greetings, or too many routes: every tool.
+    "general": Route(
+        about="greetings, what the assistant can do, more than"
+              f" {MAX_ROUTES} of the above, or unsure",
+        tools=None),
+}
 
 
 # ── The budget per question (budget.py) ─────────────────────────────

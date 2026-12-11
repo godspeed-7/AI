@@ -2,7 +2,8 @@
 
 In:  uv run python load_data.py; or build(path) (the eval runner).
 Out: data/hr.sqlite, rebuilt each time, plus a holidays table read
-     from the Employee Handbook; prints each row count.
+     from the Employee Handbook and an empty hr_cases table; prints
+     each row count.
 
 How: each column's type comes from its values; the CSVs stay the
 source of truth. A unique index refuses duplicate leave requests.
@@ -88,6 +89,12 @@ def build(target) -> None:
                     " (office TEXT, holiday_date TEXT, name TEXT)")
         con.executemany("INSERT INTO holidays VALUES (?, ?, ?)", rows)
         print(f"{'holidays':22} {len(rows):6,} rows")
+        # Cases a person takes over (tools/hr_cases.py): empty at start.
+        con.execute(
+            "CREATE TABLE hr_cases (case_id TEXT PRIMARY KEY,"
+            " employee_id TEXT, topic TEXT, summary TEXT, status TEXT,"
+            " opened_on TEXT, closed_on TEXT, closed_by TEXT,"
+            " resolution TEXT)")
         con.execute(
             "CREATE UNIQUE INDEX one_request_per_leave ON leave_requests"
             " (employee_id, leave_type, start_date, end_date)"

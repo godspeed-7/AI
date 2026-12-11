@@ -4,8 +4,9 @@ In:  build_agent(); then invoke / stream with the new message, the
      asker's context and the chat ID.
 Out: the run's messages; final_answer() picks out the answer.
 
-How: create_agent (ReAct loop) wrapped in middleware: brakes, topic
-guard, role filter, backup model, prompt cache, reviewer, output check.
+How: create_agent (ReAct loop) wrapped in middleware: brakes, personal
+data hidden, topic guard, router (if on), role filter, backup model,
+prompt cache, reviewer, output check.
 
 Watch out: without memory.py's checkpointer, chats live in memory.
 """
@@ -25,6 +26,7 @@ from langgraph.store.memory import InMemoryStore
 from ams_agent.config import (
     AGENT,
     PROMPT_CACHE_TTL,
+    ROUTING,
     SUMMARY,
     SUMMARY_AT_TOKENS,
     SUMMARY_KEEP_MESSAGES,
@@ -35,19 +37,23 @@ from ams_agent.context import Context, about_asker
 from ams_agent.memory import preferences
 from ams_agent.middleware.budget import brakes
 from ams_agent.middleware.output_check import PromptLeakCheck
+from ams_agent.middleware.personal_data import PersonalData
 from ams_agent.middleware.resilience import recovery
 from ams_agent.middleware.review import AnswerReview
+from ams_agent.middleware.router import Router
 from ams_agent.middleware.topic_guard import TopicGuard
 from ams_agent.models import chat_model
 from ams_agent.permissions import offer_by_role
-from ams_agent.prompts import SYSTEM_PROMPT
-from ams_agent.tools.records import TOOLS, WRITE_TOOLS
+from ams_agent.pii import VAULT_KEY
+from ams_agent.prompts import PII_NOTE, SYSTEM_PROMPT
+from ams_agent.tools.records import HANDOVER_TOOLS, TOOLS, WRITE_TOOLS
 
 
 @dynamic_prompt
 def with_asker(request: ModelRequest) -> str:
-    """The fixed prompt, then who is asking (from the trusted context)
-    and what they asked to be remembered (memory.py)."""
+    """The fixed prompt, then who is asking (from the trusted context),
+    what they asked to be remembered (memory.py) and, if anything was
+    hidden in this chat, what the placeholders are."""
     context = request.runtime.context
     prompt = f"{SYSTEM_PROMPT}\n\n{about_asker(context)}"
     if kept := preferences(request.runtime.store, context.employee_id):
@@ -55,6 +61,8 @@ def with_asker(request: ModelRequest) -> str:
                    + ", ".join(f"{k} = {v}" for k, v in kept.items())
                    + ". Follow it; if they ask what you remember about"
                    " them, it is exactly this.")
+    if request.state.get(VAULT_KEY):  # something was hidden in this chat
+        prompt += f"\n{PII_NOTE}"
     return prompt
 
 
@@ -72,23 +80,29 @@ def agent_tools(from_mcp: bool) -> list:
         return TOOLS
     # Imported only when used: off, the MCP client never loads.
     from ams_agent.tools.mcp_client import read_tools_from_mcp
-    return [*read_tools_from_mcp(), *WRITE_TOOLS]
+    return [*read_tools_from_mcp(), *HANDOVER_TOOLS, *WRITE_TOOLS]
 
 
 def build_agent(fallback: bool = True, checkpointer=None, store=None,
-                tools_from_mcp: bool = TOOLS_FROM_MCP):
+                tools_from_mcp: bool = TOOLS_FROM_MCP,
+                routing: bool = ROUTING):
     """The agent, ready to invoke or stream. Every call needs a chat ID:
     config={"configurable": {"thread_id": ...}}. fallback=False (the
     evals): no backup model, for the guard nor the agent. checkpointer,
     store: the app's durable ones (memory.py); in memory by default.
-    tools_from_mcp: the read tools through MCP (config.TOOLS_FROM_MCP)."""
+    tools_from_mcp: the read tools through MCP (config.TOOLS_FROM_MCP).
+    routing: only the question's routes' tools (config.ROUTING)."""
     return create_agent(
         chat_model(AGENT, client_retries=False),  # retries: recovery()
         tools=agent_tools(tools_from_mcp),
         context_schema=Context,  # the prompt: with_asker, below
         middleware=[
             *brakes(),  # first: the clock starts before the guard
+            # Before any model or trace step sees the question.
+            PersonalData(),
             TopicGuard(fallback),  # an off-topic question ends here
+            # Off by default: every question sees every tool.
+            *([Router(fallback)] if routing else []),
             # A long chat: its old part becomes a summary.
             SummarizationMiddleware(
                 chat_model(SUMMARY, name="summary"),
