@@ -3,7 +3,8 @@
 In:  the asker's context, and optionally who it's about (`employee`).
 Out: TOOLS: READ_TOOLS (the record tools, get_team, search_policies),
      HANDOVER_TOOLS (leave approval, HR cases), then WRITE_TOOLS:
-     submit_leave_request and the two preference tools.
+     submit_leave_request and the two preference tools. CHANGES_DATA:
+     the names of the tools that write.
 
 How: fixed SQL, never text-to-SQL; permissions.target() runs before
 every query; code does the sums, the model explains.
@@ -349,3 +350,6 @@ HANDOVER_TOOLS = [get_requests_to_approve, decide_leave_requests,
 WRITE_TOOLS = [submit_leave_request, remember_preference,
                forget_preferences]
 TOOLS = [*READ_TOOLS, *HANDOVER_TOOLS, *WRITE_TOOLS]
+# The ones that change data: after one, an earlier read may be out of date.
+CHANGES_DATA = frozenset(t.name for t in [
+    *WRITE_TOOLS, decide_leave_requests, hand_to_hr, close_hr_case])

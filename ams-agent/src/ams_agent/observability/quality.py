@@ -25,6 +25,7 @@ from ams_agent.config import (
     SQLITE_WAIT,
 )
 from ams_agent.middleware.budget import stopped_by
+from ams_agent.middleware.loop_fingerprint import is_repeat
 from ams_agent.middleware.output_check import is_check_reply
 from ams_agent.middleware.resilience import answered_by
 from ams_agent.middleware.review import is_review_note
@@ -34,7 +35,20 @@ from ams_agent.permissions import NOT_ALLOWED
 
 # Each online check's name, as a flag's first part ("budget:tokens").
 ONLINE_CHECKS = ("budget", "output_check", "reviewer_sent_back",
-                 "off_topic", "backup_model", "tool_error", "not_allowed")
+                 "off_topic", "backup_model", "tool_error", "not_allowed",
+                 "repeated_call", "cancelled")
+
+
+def cancelled(m) -> bool:
+    """A write the person said no to at Confirm: its tool answers
+    {"cancelled": ...} (leave_booking.py, hr_cases.py, approvals.py)."""
+    if not isinstance(m, ToolMessage):
+        return False
+    try:
+        result = json.loads(m.text)
+    except ValueError:
+        return False
+    return isinstance(result, dict) and "cancelled" in result
 
 
 def connect() -> sqlite3.Connection:
@@ -65,6 +79,10 @@ def checks(messages: list) -> list[str]:
             flags.append(f"tool_error:{m.name}")
         if isinstance(m, ToolMessage) and NOT_ALLOWED in m.text:
             flags.append("not_allowed")
+        if is_repeat(m):
+            flags.append(f"repeated_call:{m.name}")
+        if cancelled(m):
+            flags.append(f"cancelled:{m.name}")
     return sorted(set(flags))
 
 

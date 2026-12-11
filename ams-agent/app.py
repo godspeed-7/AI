@@ -36,13 +36,18 @@ from ams_agent.memory import (
     touch,
 )
 from ams_agent.middleware.budget import stopped_by
+from ams_agent.middleware.loop_fingerprint import is_repeat
 from ams_agent.middleware.output_check import is_check_reply
 from ams_agent.middleware.resilience import answered_by
 from ams_agent.middleware.review import REVIEWER, is_review_note
 from ams_agent.middleware.topic_guard import is_guard_reply
 from ams_agent.observability.quality import delete_old as delete_old_answers
 from ams_agent.observability.quality import feedback, record
-from ams_agent.observability.tracing import new_trace_id, run_config
+from ams_agent.observability.tracing import (
+    delete_old_traces,
+    new_trace_id,
+    run_config,
+)
 from ams_agent.pii import restore
 from ams_agent.respond import error_message, for_person
 from ams_agent.tools.policy_search import warm_up
@@ -55,6 +60,7 @@ def memory():
     saver, store = open_memory()
     delete_old_chats(saver)
     delete_old_answers()  # the review log's 30 days too
+    delete_old_traces()  # and the app's Langfuse traces
     return saver, store
 
 
@@ -102,6 +108,9 @@ def steps_of(message) -> list[str]:
     if isinstance(message, AIMessage) and message.tool_calls:
         return [f"🛠️ {who} asks for `{call['name']}` {call['args'] or ''}"
                 for call in message.tool_calls]
+    if is_repeat(message):
+        return [(f"🔁 Loop fingerprint: `{message.name}` asked again with"
+                 " the same inputs, so not run")]
     if isinstance(message, ToolMessage):
         return [(f"📄 `{message.name}` returned:\n```json\n"
                  f"{message.text[:1500]}\n```")]

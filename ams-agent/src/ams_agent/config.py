@@ -279,6 +279,11 @@ MAX_SECONDS = 90  # checked before each model call
 # as fast as the main model.
 BACKUP_MAX_SECONDS = MAX_SECONDS
 MAX_TOKENS = 30_000  # input + output (thinking too), as reported
+# The loop fingerprint (loop_fingerprint.py): the same call again is not
+# run; at this many repeats the question stops. Reworded searches have
+# different fingerprints, so the handbook search gets its own cap.
+MAX_REPEATS = 2
+MAX_SEARCHES = 3  # handbook searches a question; questions used 1-2
 
 
 # ── What's kept (memory.py) ─────────────────────────────────────────
@@ -335,6 +340,9 @@ LANGFUSE_URL = "http://127.0.0.1:3000"
 # Live answers, their online checks and thumbs (quality.py).
 QUALITY_DB_PATH = ROOT / "data" / "quality.sqlite"
 QUALITY_KEEP_DAYS = 30
+# The app's Langfuse traces (real HR questions) are deleted after this,
+# like the chats; eval runs are kept, to compare.
+TRACE_KEEP_DAYS = 30
 REVIEW_SAMPLE = 2  # random answers a day that a person also reviews
 CANDIDATES = ROOT / "evals" / "candidates.csv"  # new test cases, drafted
 
@@ -399,7 +407,8 @@ def overview() -> str:
         "Per question": (
             f"at most {MAX_MODEL_CALLS} model calls, {MAX_TOOL_CALLS} tool"
             f" calls, {MAX_SECONDS} s ({BACKUP_MAX_SECONDS} s on the"
-            f" backup), {MAX_TOKENS:,} tokens"),
+            f" backup), {MAX_TOKENS:,} tokens, {MAX_SEARCHES} handbook"
+            f" searches; stops at {MAX_REPEATS} repeated calls"),
         "When something fails": (
             f"breaker: {BREAKER_FAILURES} failures in a row -> backup only"
             f" for {BREAKER_SECONDS} s; tools: {TOOL_RETRIES} retry;"
@@ -429,7 +438,7 @@ def overview() -> str:
             f" scores), full eval runs {'on' if TRACE_FULL_EVALS else 'off'}"
             f" (experiments, \"{EXPERIMENT_NAME}\"); each run named"
             f" {TRACE_NAME}; {LANGFUSE_URL}; --only runs, checks and"
-            " scripts never"),
+            f" scripts never; app traces kept {TRACE_KEEP_DAYS} days"),
     }
     lines.append("")
     for heading, text in limits.items():

@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ams_assistant.pipeline import PRODUCTION, retrieve
 from ams_assistant.prompts import format_docs
 from langchain.tools import tool
+from langchain_core.tools import ToolException
 
 from ams_agent.config import SEARCH_QUERY_CHARS, SEARCH_TIMEOUT
 
@@ -46,9 +47,15 @@ def search_policies(query: str) -> str:
     try:
         return format_docs(search.result(timeout=SEARCH_TIMEOUT)[0])
     except TimeoutError:  # the search keeps running, but nobody waits
-        return (f"The handbook search took over {SEARCH_TIMEOUT} s and was"
-                " stopped. Answer from the records if you can, and say the"
-                " handbook rule couldn't be checked right now.")
+        # An error result, not a normal one: the loop fingerprint never
+        # keeps it (the next search may be quick), and there's no retry.
+        raise ToolException(
+            f"The handbook search took over {SEARCH_TIMEOUT} s and was"
+            " stopped. Answer from the records if you can, and say the"
+            " handbook rule couldn't be checked right now.") from None
+
+
+search_policies.handle_tool_error = True  # ToolException -> its message
 
 
 def warm_up() -> None:

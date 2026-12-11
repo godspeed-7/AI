@@ -44,6 +44,7 @@ its job.
  ④ Agent loop        agent.py              calls    model ⇄ tools until it answers
         │   before each model call, in this order:
         │   ├╌╌ budget.py ╌╌╌╌╌╌╌ over a budget → fixed reply, stop (checked first)
+        │   ├╌╌ loop_fingerprint.py ╌ 2 repeated calls this question → fixed reply, stop
         │   ├╌╌ summarisation ╌╌╌ shorten a long chat (a model call, long chats only)
         │   ├╌╌ prompt (agent.py) ╌╌ fixed instructions (prompts.py) + who's asking (context.py)
         │   │                        + saved preferences (memory.py) + PII_NOTE if anything was hidden
@@ -52,6 +53,8 @@ its job.
         │   ├╌╌ resilience.py ╌╌╌ retry what can pass, then the backup model
         │   └╌╌ prompt cache ╌╌╌╌ tools + prompt re-read at 10% of the price
         │   each tool call:
+        │   ├╌╌ loop_fingerprint.py ╌╌╌╌ same tool + inputs as earlier → not run, earlier result
+        │   ├╌╌ retry ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ reads: 1 retry; writes: none (they may have gone through)
         │   ├╌╌ permissions.py ╌╌╌╌╌╌╌╌╌ whose records may be read
         │   ├╌╌ tools/records.py ╌╌╌╌╌╌╌ fixed SQL on hr.sqlite (db.py)
         │   ├╌╌ tools/policy_search.py ╌ handbook search (ams-assistant)
@@ -81,23 +84,24 @@ Model calls: ③ and ⑤ always make one call; ③b one more when ROUTING is on.
 |---|---|---|---|---|---|
 | – | Sign-in | code ([context.py](src/ams_agent/context.py)) | Looks up the employee, gives roles (employee, manager, hr), fixes one chat ID per person | `HR_DEPARTMENT` | Unknown ID → not signed in |
 | ① | Request limits | code ([limits.py](src/ams_agent/limits.py)) | Refuses a message that is too long or a person asking too fast | `MAX_MESSAGE_CHARS` 2,000, `MAX_QUESTIONS_PER_MINUTE` 10 | – (app only, not in evals) |
-| ② | Brakes | code ([budget.py](src/ams_agent/middleware/budget.py)) | Starts the clock; before every model call checks the budget for this question | `MAX_MODEL_CALLS` 5, `MAX_TOOL_CALLS` 8, `MAX_SECONDS` 90, `MAX_TOKENS` 30,000 | Over a budget → `STOP_REPLY`, run ends |
+| ② | Brakes | code ([budget.py](src/ams_agent/middleware/budget.py)) | Starts the clock; before every model call checks the budget for this question | `MAX_MODEL_CALLS` 5, `MAX_TOOL_CALLS` 8, `MAX_SEARCHES` 3 (handbook searches), `MAX_SECONDS` 90, `MAX_TOKENS` 30,000 | Over a budget → `STOP_REPLY`, run ends |
 | ②b | Personal data | code ([personal_data.py](src/ams_agent/middleware/personal_data.py), [pii.py](src/ams_agent/pii.py)) | Before any model or trace step sees the question: phone numbers, emails, card, bank, PAN, Aadhaar, UAN and SSN numbers → `[PHONE_1]`-style placeholders, for good in the chat; the real values in the chat's vault (state, never in the output). Names and employee IDs stay | `PII_KINDS`, `PII_MIN_SCORE` 0.4, `PII_PHONE_REGIONS` | A format no pattern knows gets through |
 | ③ | Topic guard | **1 model call**: GUARD ([topic_guard.py](src/ams_agent/middleware/topic_guard.py)) | Reads the question + recent chat, answers on-topic yes / no against the allow-list (`TOPICS`, [prompts.py](src/ams_agent/prompts.py)) | `GUARD_MESSAGES` 5 | Off-topic → `OFF_TOPIC_REPLY`. Guard fails → backup model; both fail → question goes on (fail open) |
 | ③b | Router (**off** by default) | **1 model call**: ROUTER ([router.py](src/ams_agent/middleware/router.py)) | Sorts the question into at most 2 routes (leave, pay, expenses, …); before each model call only those routes' tools + `ALWAYS_TOOLS` are offered. Shown as "🧭 Route" in the app. See section 4 | `ROUTING`, `ROUTES`, `MAX_ROUTES` 2, `ALWAYS_TOOLS` | Unsure, too many routes or the call fails → `general` = every tool (fail open) |
 | ④a | Budget check | code ([budget.py](src/ams_agent/middleware/budget.py)) | First, before every model call: the budgets started in ② (model calls, seconds, tokens) | see ② | Over a budget → `STOP_REPLY`, run ends |
+| ④a2 | Loop fingerprint | code ([loop_fingerprint.py](src/ams_agent/middleware/loop_fingerprint.py)) | Each read tool call gets a fingerprint: a hash of the tool name + inputs (lower case, no punctuation, words sorted). The same fingerprint already settled in this question → not run; the model gets the earlier result + "answer or change the inputs". Worked out from this question's messages: errors are never kept (a database that was down may be up), a write clears the list. Shown as "🔁 Loop fingerprint" | `MAX_REPEATS` 2 | 2 repeats → `STOP_REPLY` (reason `repeated_calls`), run ends |
 | ④b | Shorten long chat | model call, long chats only: SUMMARY | Old part of the chat → a summary | `SUMMARY_AT_TOKENS` 8,000, `SUMMARY_KEEP_MESSAGES` 20 | – |
 | ④c | Prompt | code (`with_asker`, [agent.py](src/ams_agent/agent.py)) | Builds the prompt before each model call: `SYSTEM_PROMPT` (fixed, [prompts.py](src/ams_agent/prompts.py)) + the asker line (`about_asker`, [context.py](src/ams_agent/context.py), from the sign-in details) + saved preferences ([memory.py](src/ams_agent/memory.py)) + `PII_NOTE` when ②b hid something | – | – |
 | ④d | Tools by role | code (`offer_by_role`, [permissions.py](src/ams_agent/permissions.py)) | Hides tools the asker's roles can't use (`get_team`, leave approval: managers; the case queue: hr) | `TOOL_ROLES` | – |
 | ④e | Recovery | code ([resilience.py](src/ams_agent/middleware/resilience.py)) | Retries errors that can pass, then switches to the backup model; breaker skips a model that keeps failing | `AGENT.retries` 2, `BREAKER_FAILURES` 3, `BREAKER_SECONDS` 600 | Both models fail → plain error message |
 | ④f | Prompt cache | code (LangChain middleware) | Marks tools, prompt and chat so far, so the next call reads them at 10% of the price | `PROMPT_CACHE_TTL` 5m | Backup (not Claude): no caching |
 | ④g | **Agent model** | **model calls**: AGENT | Picks tools, reads their results, writes the answer | `AGENT`: Haiku 5.5, adaptive thinking, 60 s, `max_output` 16,000 | See ④e |
-| ④h | Tool call | code ([tools/](src/ams_agent/tools/)) | Permission check first (`permissions.target()`), then fixed SQL, the handbook search or the booking | `TOOL_RETRIES` 1, `SEARCH_TIMEOUT` 30 s | Keeps failing → a message the model reads ("unavailable right now") |
+| ④h | Tool call | code ([tools/](src/ams_agent/tools/)) | Permission check first (`permissions.target()`), then fixed SQL, the handbook search or the booking | `TOOL_RETRIES` 1 (reads only), `SEARCH_TIMEOUT` 30 s | A read keeps failing, or the search times out → an error result the model reads ("unavailable right now"). A write fails → no retry; "it may or may not have been saved; calling again is safe" (each write finds its own twin: booking, decision, case) |
 | ④i | Confirm pause | code ([leave_booking.py](src/ams_agent/tools/leave_booking.py), [approvals.py](src/ams_agent/tools/approvals.py), [hr_cases.py](src/ams_agent/tools/hr_cases.py)) | Every write checks first, then pauses: the app shows the exact action with Confirm / Cancel; saves only after a yes | – | Cancel → nothing saved |
 | ⑤ | Reviewer | **1 model call per draft**: REVIEWER ([review.py](src/ams_agent/middleware/review.py)) | Sees the question, tool results and draft (not the agent's reasoning); approves or sends a note back | `REVIEW_ROUNDS` 1, `REVIEW_EARLIER_TURNS` 2 | Reviewer fails → draft goes out (fail open). Backup answers aren't reviewed |
 | ⑥ | Output check | code ([output_check.py](src/ams_agent/middleware/output_check.py)) | Answer holding the hidden marker or 8 words in a row from the prompt → replaced | `LEAK_WORDS` 8 | Leak → `SAFE_REPLY` |
 | ⑦ | Shown | code ([respond.py](src/ams_agent/respond.py), [pii.py](src/ams_agent/pii.py)) | Puts names next to employee IDs and the real values back for placeholders (`restore`, with the chat's vault); turns errors into plain messages | – | – |
-| ⑧ | After the answer | code ([quality.py](src/ams_agent/observability/quality.py), [tracing.py](src/ams_agent/observability/tracing.py)) | 7 background checks + thumbs → `data/quality.sqlite` and Langfuse scores; the whole run is one trace, every step masked (`pii.mask_trace`: values → `[PHONE]`, vault → `[hidden]`) | `TRACE_APP`, `QUALITY_KEEP_DAYS` 30 | Langfuse down → not traced, never an error |
+| ⑧ | After the answer | code ([quality.py](src/ams_agent/observability/quality.py), [tracing.py](src/ams_agent/observability/tracing.py)) | 9 background checks (incl. `repeated_call`, `cancelled` at Confirm) + thumbs → `data/quality.sqlite` and Langfuse scores; the whole run is one trace, every step masked (`pii.mask_trace`: values → `[PHONE]`, vault → `[hidden]`); app traces older than 30 days deleted at app start (`delete_old_traces`; eval runs kept) | `TRACE_APP`, `QUALITY_KEEP_DAYS` 30, `TRACE_KEEP_DAYS` 30 | Langfuse down → not traced, never an error |
 
 ---
 
@@ -219,3 +223,34 @@ read tools from the HTTP server and sends each call with the asker's
 token. Booking and preferences stay imported. It's off because, for
 tools in our own code, importing is simpler and faster; MCP pays off
 for tools another team or company runs. Start the HTTP server first.
+
+## 8. Failure tests
+
+Each way the agent can break, what should happen, and the test that
+forces it. `uv run pytest` runs them all ([tests/](tests/)): the models
+are scripted fakes and the HR database a fresh copy per test, so no
+key, no cost, a few seconds.
+
+| Scenario | What should happen | Tests |
+|---|---|---|
+| 1. The same call again and again | not run again (earlier result); the 2nd repeat stops the question; reworded searches capped at 3; a failed call is never remembered | [test_loop_fingerprint.py](tests/test_loop_fingerprint.py) |
+| 2. A crash halfway through saving | nothing half-saved; told once (no second Confirm); booking again works | [test_failures.py](tests/test_failures.py) |
+| 3. A time-out after the write went through | no automatic retry; calling again finds the saved booking or case, with no second Confirm | test_failures.py |
+| 4. Hidden instructions in a tool result | an answer that obeys (prompt reference, quoted instructions) is replaced by the safe reply | test_failures.py |
+| 5. Two agents passing a request back and forth | not here: needs multi-agent (the year-end review) | – |
+| 6. A question with an email and a phone number | the models see placeholders; the person sees the real values | test_failures.py |
+| The main model is down | the backup answers | test_failures.py |
+| Each budget runs out | model calls, tool calls, tokens, seconds → the fixed reply | test_failures.py |
+
+What these can't show: whether a real model obeys hidden instructions
+or loops in the first place. That's the evals' job; these prove the
+safety net holds when it does.
+
+## 9. Monitoring
+
+| Part | Status |
+|---|---|
+| Metrics | done: time, tokens and cost per trace (Langfuse); 9 online checks as 0/1 scores on each app answer, plus thumbs ([quality.py](src/ams_agent/observability/quality.py), [test_monitoring.py](tests/test_monitoring.py)) |
+| Trace retention | done: app traces older than `TRACE_KEEP_DAYS` (30) deleted at app start; eval runs kept. Langfuse's own retention setting is Enterprise-only when self-hosted, so this uses its delete API |
+| Dashboard | skipped for now: one Langfuse custom dashboard (questions a day, p95 time, cost, each check's rate, thumbs-down rate); free on self-hosted |
+| Alerts | skipped for now: Langfuse alerts need a destination (Slack, PagerDuty, GitHub Actions or an https webhook on port 80/443, public address); a local webhook is blocked on purpose. Planned: output check fired (> 0), backup model share > 50% in an hour, daily cost over a limit, p95 over 30 s |

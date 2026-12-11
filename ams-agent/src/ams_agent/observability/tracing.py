@@ -2,7 +2,7 @@
 
 In:  run_config(employee_id, chat_id, traced, ...) for each agent run.
 Out: the run's config (with a Langfuse handler when traced); score(),
-     unscore(), flush(); sync_prices()
+     unscore(), flush(), delete_old_traces(); sync_prices()
      (`uv run python -m ams_agent.observability.tracing`).
 
 How: our Handler sets step types (STEP_TYPES) and hides counter checks
@@ -14,6 +14,7 @@ Watch out: Langfuse down = runs untraced, never an error.
 
 import logging
 import re
+from datetime import UTC, datetime, timedelta
 from functools import cache
 
 from langfuse import Langfuse, is_langfuse_span
@@ -24,6 +25,7 @@ from ams_agent.config import (
     JOBS,
     LANGFUSE_URL,
     TRACE_ENVIRONMENT,
+    TRACE_KEEP_DAYS,
     TRACE_NAME,
 )
 from ams_agent.pii import mask_trace
@@ -52,6 +54,8 @@ QUIET_STEPS = {
     "RunBudget.before_agent", "RunBudget.before_model",
     "RunBudget.after_model", "ModelCallBudget.before_model",
     "ModelCallBudget.after_model", "ToolCallLimitMiddleware.after_model",
+    "ToolCallLimitMiddleware[search_policies].after_model",
+    "LoopFingerprint.before_model",
     "AnswerReview.before_agent", "PydanticToolsParser",
 }
 
@@ -161,6 +165,37 @@ def flush() -> None:
     """Send every queued trace now (before a run's process ends)."""
     if (langfuse := client()) is not None:
         langfuse.flush()
+
+
+def delete_old_traces(days: int = TRACE_KEEP_DAYS) -> int:
+    """Delete the app's traces older than `days` (they hold real HR
+    questions). Only TRACE_ENVIRONMENT: eval runs are kept. Langfuse's
+    own retention setting is Enterprise-only when self-hosted, so this
+    uses its delete API (gone within about 15 minutes). Returns how
+    many; never stops the app."""
+    if (langfuse := client()) is None:
+        return 0
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    try:
+        old, cursor = set(), None
+        while True:
+            page = langfuse.api.observations.get_many(
+                fields="core", environment=TRACE_ENVIRONMENT,
+                is_root_observation=True, to_start_time=cutoff,
+                limit=100, cursor=cursor)
+            old |= {o.trace_id for o in page.data}
+            if not (cursor := page.meta.cursor):
+                break
+        old = sorted(old)
+        for start in range(0, len(old), 100):
+            langfuse.api.trace.delete_multiple(
+                trace_ids=old[start:start + 100])
+    except Exception as e:  # noqa: BLE001
+        log.warning("old traces not deleted (%s)", type(e).__name__)
+        return 0
+    if old:
+        log.info("deleted %d traces older than %d days", len(old), days)
+    return len(old)
 
 
 def price_pattern(name: str) -> str:

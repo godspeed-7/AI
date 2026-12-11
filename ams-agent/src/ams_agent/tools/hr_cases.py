@@ -2,8 +2,8 @@
 
 In:  hand_to_hr(topic, summary) for anyone; get_open_cases() and
      close_hr_case(case_id, resolution) for People Operations.
-Out: the case ID ("HRC-0001"); the open cases, oldest first; or
-     "cancelled", or why it can't be done.
+Out: the case ID ("HRC-0001"), or the same case already open; the open
+     cases, oldest first; or "cancelled", or why it can't be done.
 
 How: the employee sees exactly what HR will get -> Confirm (interrupt)
 -> one row in hr_cases. HR works the queue: list, then close with a note
@@ -33,6 +33,14 @@ MAX_CASE_CHARS = 1000  # a summary or a resolution, not a document
 def _real(text: str, runtime: ToolRuntime) -> str:
     """The model's text with this chat's typed values put back."""
     return restore(text.strip(), runtime.state.get(VAULT_KEY) or {})
+
+
+def _same_open(con, who: str, topic: str, text: str) -> dict | None:
+    """The same case, already open: asking twice opens it once."""
+    row = con.execute("SELECT case_id, topic, status, opened_on FROM hr_cases"
+                      " WHERE employee_id = ? AND topic = ? AND summary = ?"
+                      " AND status = 'open'", (who, topic, text)).fetchone()
+    return dict(row) if row else None
 
 
 def _next_id(con) -> str:
@@ -66,6 +74,9 @@ def hand_to_hr(runtime: ToolRuntime[Context],
                            f" {MAX_CASE_CHARS} characters"})
     who = runtime.context.employee_id
     text = _real(summary, runtime)
+    with closing(connect()) as con:
+        if found := _same_open(con, who, topic, text):
+            return json.dumps({"already_open": found})
     answer = interrupt({
         "action": "hand_to_hr",
         "summary": (f"Send this to People Operations ({topic} queue) as"
@@ -77,6 +88,9 @@ def hand_to_hr(runtime: ToolRuntime[Context],
                            " nothing was sent"})
     with closing(connect(write=True)) as con:
         con.execute("BEGIN IMMEDIATE")  # one writer numbers the case
+        if found := _same_open(con, who, topic, text):  # sent meanwhile
+            con.rollback()
+            return json.dumps({"already_open": found})
         case_id = _next_id(con)
         con.execute("INSERT INTO hr_cases (case_id, employee_id, topic,"
                     " summary, status, opened_on) VALUES"

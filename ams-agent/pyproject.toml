@@ -24,3 +24,11 @@ build-backend = "uv_build"
 [tool.uv.sources]
 ams-assistant = { path = "../ams-assistant", editable = true }
 en-core-web-sm = { url = "https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl" }
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]  # `uv run pytest`: fake models, no key, no cost

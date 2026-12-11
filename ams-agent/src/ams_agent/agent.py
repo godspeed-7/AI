@@ -4,9 +4,9 @@ In:  build_agent(); then invoke / stream with the new message, the
      asker's context and the chat ID.
 Out: the run's messages; final_answer() picks out the answer.
 
-How: create_agent (ReAct loop) wrapped in middleware: brakes, personal
-data hidden, topic guard, router (if on), role filter, backup model,
-prompt cache, reviewer, output check.
+How: create_agent (ReAct loop) wrapped in middleware: brakes, loop
+fingerprint, personal data hidden, topic guard, router (if on), role
+filter, backup model, prompt cache, reviewer, output check.
 
 Watch out: without memory.py's checkpointer, chats live in memory.
 """
@@ -36,6 +36,7 @@ from ams_agent.config import (
 from ams_agent.context import Context, about_asker
 from ams_agent.memory import preferences
 from ams_agent.middleware.budget import brakes
+from ams_agent.middleware.loop_fingerprint import LoopFingerprint
 from ams_agent.middleware.output_check import PromptLeakCheck
 from ams_agent.middleware.personal_data import PersonalData
 from ams_agent.middleware.resilience import recovery
@@ -46,7 +47,12 @@ from ams_agent.models import chat_model
 from ams_agent.permissions import offer_by_role
 from ams_agent.pii import VAULT_KEY
 from ams_agent.prompts import PII_NOTE, SYSTEM_PROMPT
-from ams_agent.tools.records import HANDOVER_TOOLS, TOOLS, WRITE_TOOLS
+from ams_agent.tools.records import (
+    CHANGES_DATA,
+    HANDOVER_TOOLS,
+    TOOLS,
+    WRITE_TOOLS,
+)
 
 
 @dynamic_prompt
@@ -73,6 +79,19 @@ def tool_failed(error: Exception) -> str:
             " part couldn't be checked.")
 
 
+def write_failed(error: Exception) -> str:
+    """What the model reads when a write fails: it may have been saved."""
+    return (f"Saving failed ({type(error).__name__}); it may or may not"
+            " have been saved. Calling the same tool again is safe: it"
+            " says if it was already saved, and otherwise asks the person"
+            " again. Tell the person what happened.")
+
+
+class WriteFailure(ToolRetryMiddleware):
+    """For the writes: no retry (a write that timed out may have gone
+    through), just the message above."""
+
+
 def agent_tools(from_mcp: bool) -> list:
     """Our own tools; with from_mcp, the read ones from the HR MCP
     server instead (the server must be running)."""
@@ -92,12 +111,14 @@ def build_agent(fallback: bool = True, checkpointer=None, store=None,
     store: the app's durable ones (memory.py); in memory by default.
     tools_from_mcp: the read tools through MCP (config.TOOLS_FROM_MCP).
     routing: only the question's routes' tools (config.ROUTING)."""
+    tools = agent_tools(tools_from_mcp)
     return create_agent(
         chat_model(AGENT, client_retries=False),  # retries: recovery()
-        tools=agent_tools(tools_from_mcp),
+        tools=tools,
         context_schema=Context,  # the prompt: with_asker, below
         middleware=[
             *brakes(),  # first: the clock starts before the guard
+            LoopFingerprint(),  # outside the tool retry: sees its result
             # Before any model or trace step sees the question.
             PersonalData(),
             TopicGuard(fallback),  # an off-topic question ends here
@@ -115,8 +136,14 @@ def build_agent(fallback: bool = True, checkpointer=None, store=None,
             # actually answers; it does nothing on the backup (not Claude).
             AnthropicPromptCachingMiddleware(
                 ttl=PROMPT_CACHE_TTL, unsupported_model_behavior="ignore"),
+            # Reads get a retry; writes never do (they may have gone
+            # through), and each write checks for its twin instead.
             ToolRetryMiddleware(max_retries=TOOL_RETRIES,
-                                on_failure=tool_failed),
+                                on_failure=tool_failed,
+                                tools=[t.name for t in tools
+                                       if t.name not in CHANGES_DATA]),
+            WriteFailure(max_retries=0, on_failure=write_failed,
+                         tools=sorted(CHANGES_DATA)),
             AnswerReview(about_asker),  # a second look at each draft
             PromptLeakCheck(SYSTEM_PROMPT),  # after the answer
         ],

@@ -4,8 +4,8 @@ In:  brakes(), first in the agent's middleware (agent.py).
 Out: a run that ends with STOP_REPLY when a budget runs out (the reason
      goes in response_metadata, never to the person).
 
-How: limits on model calls, tool calls, seconds and tokens, counted in
-the run's state, so they restart for each question.
+How: limits on model calls, tool calls (handbook searches too), seconds
+and tokens, counted in the run's state, so they restart each question.
 
 Watch out: checked between calls: a slow call still finishes.
 """
@@ -29,6 +29,7 @@ from ams_agent.config import (
     BACKUP,
     BACKUP_MAX_SECONDS,
     MAX_MODEL_CALLS,
+    MAX_SEARCHES,
     MAX_SECONDS,
     MAX_TOKENS,
     MAX_TOOL_CALLS,
@@ -119,4 +120,7 @@ def brakes() -> list[AgentMiddleware]:
         RunBudget(),
         ModelCallBudget(run_limit=MAX_MODEL_CALLS),
         ToolCallLimitMiddleware(run_limit=MAX_TOOL_CALLS),
+        # Reworded searches escape the loop fingerprint; this caps them.
+        ToolCallLimitMiddleware(tool_name="search_policies",
+                                run_limit=MAX_SEARCHES),
     ]
