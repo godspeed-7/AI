@@ -98,6 +98,8 @@ def hr_db(tmp_path, monkeypatch):
     copy = tmp_path / "hr.sqlite"
     shutil.copy(config.DB_PATH, copy)
     monkeypatch.setattr(config, "DB_PATH", copy)
+    # The audit log too: tests never write to the real one.
+    monkeypatch.setattr(config, "AUDIT_DB_PATH", tmp_path / "audit.sqlite")
     return copy
 
 

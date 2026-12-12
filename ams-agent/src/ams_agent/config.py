@@ -176,7 +176,12 @@ TOOL_RETRIES = 1  # a tool that raises gets one more try, then a message
 MAX_MESSAGE_CHARS = 2000  # a question longer than this is refused
 MAX_QUESTIONS_PER_MINUTE = 10  # per employee, in any 60 seconds
 GUARD_MESSAGES = 5  # the guard reads the question + the 2 turns before
-REVIEW_ROUNDS = 1  # the reviewer's extra rounds, at most
+# Send-backs per answer, at most, by the number check (every number
+# from a tool, number_check.py) and the reviewer together. Sums come
+# from the calculator: without it, the check flagged 9 of the 49 Phase 1
+# answers that were right (e.g. "$210 a night" from $420 for 2 nights).
+REVIEW_ROUNDS = 1
+HR_REVIEW_ROUNDS = 2  # HR's department-wide answers
 # Earlier turns the reviewer sees (question, lookups, answer), so a
 # follow-up's facts count as backed; a cap, so long chats stay cheap.
 REVIEW_EARLIER_TURNS = 2
@@ -206,9 +211,11 @@ PII_SPACY_MODEL = "en_core_web_sm"  # words only: no names to find
 # keeps the prompt cache whole. On, to compare the two in the evals.
 ROUTING = False
 MAX_ROUTES = 2  # a two-part question gets both; more -> general
-# Any question may need these: a rule, a person, the asker's record, or
-# (managers only: the role filter) their team, to find a colleague.
-ALWAYS_TOOLS = ("get_profile", "search_policies", "hand_to_hr", "get_team")
+# Any question may need these: a rule, a person, the asker's record,
+# (managers only: the role filter) their team, to find a colleague, or
+# the calculator, for any sum.
+ALWAYS_TOOLS = ("get_profile", "search_policies", "hand_to_hr", "get_team",
+                "calculate")
 
 
 @dataclass(frozen=True)
@@ -220,17 +227,21 @@ class Route:
 ROUTES = {
     "leave": Route(
         about="leave balances and requests, booking leave, holidays, also"
-              " a colleague's; e.g. 'How many sick days do I have?'",
+              " a colleague's or, for HR, a whole department's; e.g. 'How"
+              " many sick days do I have?'",
         tools=("get_leave_balance", "get_leave_requests",
-               "submit_leave_request")),
+               "submit_leave_request", "get_department_leave",
+               "send_department_review")),
     "pay": Route(
         about="pay, salary history, raises, bonus, performance ratings;"
               " e.g. 'When was my last raise?'",
         tools=("get_pay", "get_ratings")),
     "expenses": Route(
-        about="expense claims, travel, allowances, corporate card;"
-              " e.g. 'Was my Pune hotel claim paid?'",
-        tools=("get_expense_claims",)),
+        about="expense claims, travel, allowances, corporate card, also,"
+              " for HR, a whole department's claims; e.g. 'Was my Pune"
+              " hotel claim paid?'",
+        tools=("get_expense_claims", "get_department_claims",
+               "send_department_review")),
     "equipment_it": Route(
         about="laptop, phone and other equipment, IT access, service desk"
               " tickets; e.g. 'When is my laptop due for a refresh?'",
@@ -268,17 +279,32 @@ ROUTES = {
 
 # ── The budget per question (budget.py) ─────────────────────────────
 
-# Past any of these the agent stops with a fixed reply. Measured use
-# plus headroom (38 questions, on Gemini): 1-2 model calls, 1 tool call,
-# 19 seconds at most (81 once, with retries), 1,008 tokens at most.
-# Tokens get the most room: the whole chat is resent each question.
-MAX_MODEL_CALLS = 5  # the step limit
-MAX_TOOL_CALLS = 8  # more are refused; the model answers with what it has
+# Past any of these the agent stops with a fixed reply: a safety net
+# against a runaway loop, about twice the most measured use. The 49
+# Phase 1 answers (Haiku, thinking on, reviewer on) used up to 6 model
+# calls (median 2), 7 tool calls (median 2), 48K tokens (median 11K,
+# mostly cached) and 23 seconds; the calculator adds a step to a sum.
+MAX_MODEL_CALLS = 10  # the step limit
+MAX_TOOL_CALLS = 15  # more are refused; the model answers with what it has
 MAX_SECONDS = 90  # checked before each model call
 # The backup gets its own limit, in case it's slower; the hosted one is
 # as fast as the main model.
 BACKUP_MAX_SECONDS = MAX_SECONDS
-MAX_TOKENS = 30_000  # input + output (thinking too), as reported
+MAX_TOKENS = 100_000  # input + output (thinking too), as reported
+# HR gets more: a department-wide job (the year-end review) is 6
+# departments x 2 tool calls. One measured review: 2 model calls, 12 tool
+# calls (all at once), 19 s, 30K tokens; the rest is room for a to-do
+# list and longer work.
+HR_MAX_MODEL_CALLS = 40
+HR_MAX_TOOL_CALLS = 50
+HR_MAX_SECONDS = 600
+HR_MAX_TOKENS = 1_000_000  # each call resends the whole run so far
+# The helper (tools/helper.py): its own, smaller budget per call, and a
+# short reply, so the asker's context stays small.
+HELPER_MAX_MODEL_CALLS = 10
+HELPER_MAX_TOOL_CALLS = 20
+HELPER_WORDS = 150  # asked of the helper's model
+HELPER_MAX_CHARS = 2_000  # cut in code past this
 # The loop fingerprint (loop_fingerprint.py): the same call again is not
 # run; at this many repeats the question stops. Reworded searches have
 # different fingerprints, so the handbook search gets its own cap.
@@ -291,7 +317,14 @@ MAX_SEARCHES = 3  # handbook searches a question; questions used 1-2
 CHATS_DB_PATH = ROOT / "data" / "chats.sqlite"
 PREFERENCES_DB_PATH = ROOT / "data" / "preferences.sqlite"
 CHAT_KEEP_DAYS = 30  # a chat unused this long is deleted (HR data)
-SUMMARY_AT_TOKENS = 8_000  # a longer chat: its old part is summarised
+# Every tool call's allow / ask / deny and outcome (audit.py): kept for
+# good, unlike the chats and traces: a record of who did what.
+AUDIT_DB_PATH = ROOT / "data" / "audit.sqlite"
+# A longer chat: its old part is summarised. Only near the model's limit
+# (Haiku holds 200K): Anthropic's own compaction starts at 150K and can't
+# be set below 50K. Lower, it summarised in the middle of HR's work,
+# swapping exact tool results for a model's summary.
+SUMMARY_AT_TOKENS = 50_000
 SUMMARY_KEEP_MESSAGES = 20  # the newest messages kept word for word
 
 
@@ -408,7 +441,9 @@ def overview() -> str:
             f"at most {MAX_MODEL_CALLS} model calls, {MAX_TOOL_CALLS} tool"
             f" calls, {MAX_SECONDS} s ({BACKUP_MAX_SECONDS} s on the"
             f" backup), {MAX_TOKENS:,} tokens, {MAX_SEARCHES} handbook"
-            f" searches; stops at {MAX_REPEATS} repeated calls"),
+            f" searches; stops at {MAX_REPEATS} repeated calls. HR:"
+            f" {HR_MAX_MODEL_CALLS} model calls, {HR_MAX_TOOL_CALLS} tool"
+            f" calls, {HR_MAX_SECONDS} s, {HR_MAX_TOKENS:,} tokens"),
         "When something fails": (
             f"breaker: {BREAKER_FAILURES} failures in a row -> backup only"
             f" for {BREAKER_SECONDS} s; tools: {TOOL_RETRIES} retry;"
@@ -416,8 +451,9 @@ def overview() -> str:
         "Checks": (
             f"questions up to {MAX_MESSAGE_CHARS:,} characters,"
             f" {MAX_QUESTIONS_PER_MINUTE} a minute; reviewer:"
-            f" {REVIEW_ROUNDS} round, sees {REVIEW_EARLIER_TURNS} earlier"
-            f" turns; prompt leak: {LEAK_WORDS} words in"
+            f" {REVIEW_ROUNDS} round ({HR_REVIEW_ROUNDS} for HR), every"
+            f" number checked in code first, sees {REVIEW_EARLIER_TURNS}"
+            f" earlier turns; prompt leak: {LEAK_WORDS} words in"
             " a row"),
         "Memory": (
             f"chats kept {CHAT_KEEP_DAYS} days; summarised past"

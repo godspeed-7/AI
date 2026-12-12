@@ -60,6 +60,11 @@ TOOL_ROLES = {
     "decide_leave_requests": {Role.MANAGER},
     "get_open_cases": {Role.HR},
     "close_hr_case": {Role.HR},
+    "get_department_leave": {Role.HR},
+    "get_department_claims": {Role.HR},
+    "write_todos": {Role.HR},  # the to-do list (middleware/todo_list.py)
+    "helper": {Role.HR},  # tools/helper.py
+    "send_department_review": {Role.HR},  # tools/send_review.py
 }
 
 

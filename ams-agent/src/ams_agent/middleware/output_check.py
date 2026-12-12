@@ -11,7 +11,6 @@ Watch out: catches quotes, not paraphrases: the prompt holds no secret.
 
 import logging
 import re
-import secrets
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain.messages import AIMessage
@@ -20,7 +19,10 @@ from ams_agent.config import LEAK_WORDS
 
 log = logging.getLogger(__name__)
 
-CANARY = f"ams-{secrets.token_hex(4)}"  # new at each start, e.g. ams-3f9c1e7a
+# Fixed, not new at each start: Claude ties a chat's earlier thinking to
+# the exact system prompt, so a prompt that changed on a restart would
+# make every saved chat fail (a 400) and fall to the backup model.
+CANARY = "ams-35eab9bc"
 SAFE_REPLY = ("Sorry, I couldn't answer that. Please ask your manager or"
               " People Operations.")
 CHECK_NAME = "output_check"  # marks the replacement among the messages

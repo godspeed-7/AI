@@ -2,9 +2,13 @@
 
 In:  the asker's context, and optionally who it's about (`employee`).
 Out: TOOLS: READ_TOOLS (the record tools, get_team, search_policies),
-     HANDOVER_TOOLS (leave approval, HR cases), then WRITE_TOOLS:
-     submit_leave_request and the two preference tools. CHANGES_DATA:
-     the names of the tools that write.
+     DEPARTMENT_TOOLS (HR: a whole department's leave and claims),
+     HELPER_TOOLS (HR: a helper with a fresh context), MATH_TOOLS
+     (the calculator),
+     HANDOVER_TOOLS (leave approval, HR cases), WRITE_TOOLS:
+     submit_leave_request and the two preference tools, then SEND_TOOLS
+     (HR: the review to department heads). CHANGES_DATA: the names of
+     the tools that write.
 
 How: fixed SQL, never text-to-SQL; permissions.target() runs before
 every query; code does the sums, the model explains.
@@ -26,6 +30,13 @@ from ams_agent.tools.approvals import (
     decide_leave_requests,
     get_requests_to_approve,
 )
+from ams_agent.tools.calculator import calculate
+from ams_agent.tools.send_review import send_department_review
+from ams_agent.tools.departments import (
+    get_department_claims,
+    get_department_leave,
+)
+from ams_agent.tools.helper import helper
 from ams_agent.tools.hr_cases import close_hr_case, get_open_cases, hand_to_hr
 from ams_agent.tools.leave_booking import submit_leave_request
 from ams_agent.tools.policy_search import search_policies
@@ -343,13 +354,24 @@ READ_TOOLS = [get_profile, get_leave_balance, get_leave_requests,
               get_projects, get_pay, get_ratings, get_expense_claims,
               get_assets, get_tickets, get_trainings, get_team,
               search_policies]
+# HR only (the role filter). Not over MCP, which serves one person's
+# own records.
+DEPARTMENT_TOOLS = [get_department_leave, get_department_claims]
+# HR only: it reads with the asker's own permissions, in a fresh context.
+HELPER_TOOLS = [helper]
+# Every sum or day count in an answer, worked out in code.
+MATH_TOOLS = [calculate]
 # Work a person finishes: a manager's decision, an HR case. Their writes
 # pause for Confirm, so they run in our agent only, never over MCP.
 HANDOVER_TOOLS = [get_requests_to_approve, decide_leave_requests,
                   hand_to_hr, get_open_cases, close_hr_case]
 WRITE_TOOLS = [submit_leave_request, remember_preference,
                forget_preferences]
-TOOLS = [*READ_TOOLS, *HANDOVER_TOOLS, *WRITE_TOOLS]
+# HR only: a message out of the company, after Confirm.
+SEND_TOOLS = [send_department_review]
+TOOLS = [*READ_TOOLS, *DEPARTMENT_TOOLS, *HELPER_TOOLS, *MATH_TOOLS,
+         *HANDOVER_TOOLS, *WRITE_TOOLS, *SEND_TOOLS]
 # The ones that change data: after one, an earlier read may be out of date.
 CHANGES_DATA = frozenset(t.name for t in [
-    *WRITE_TOOLS, decide_leave_requests, hand_to_hr, close_hr_case])
+    *WRITE_TOOLS, *SEND_TOOLS, decide_leave_requests, hand_to_hr,
+    close_hr_case])

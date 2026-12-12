@@ -3,10 +3,13 @@
 In:  AnswerReview(), in the agent's middleware (agent.py).
 Out: nothing if approved; else a note sends the draft back to the model.
 
-How: a fresh model call sees the question, tool results and draft
-(never the agent's reasoning) and returns ReviewVerdict.
+How: code first checks every number against the tool results
+(number_check.py); then a fresh model call sees the question, tool
+results and draft (never the agent's reasoning) and returns
+ReviewVerdict. A helper's reply is a claim; its lookups are evidence.
 
-Watch out: at most REVIEW_ROUNDS send-backs; fails open.
+Watch out: at most REVIEW_ROUNDS send-backs (HR_REVIEW_ROUNDS for HR);
+numbers still not found then are listed under the answer; fails open.
 """
 
 import logging
@@ -26,18 +29,22 @@ from langchain.messages import (
     ToolMessage,
 )
 from langgraph.channels.untracked_value import UntrackedValue
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 # As REVIEW_MODEL: REVIEWER here is the name on the reviewer's notes.
 from ams_agent.config import (
     BACKUP,
+    HR_REVIEW_ROUNDS,
     REVIEW_EARLIER_TURNS,
     REVIEW_ROUNDS,
+    TODAY,
 )
 from ams_agent.config import REVIEWER as REVIEW_MODEL
+from ams_agent.middleware.budget import for_hr
 from ams_agent.middleware.resilience import answered_by
 from ams_agent.models import chat_model
-from ams_agent.prompts import REVIEW_PROMPT
+from ams_agent.number_check import not_found
+from ams_agent.prompts import REVIEW_NUMBERS_CHECKED, REVIEW_PROMPT
 
 log = logging.getLogger(__name__)
 
@@ -48,11 +55,19 @@ EMPTY_REPLY = ("Sorry, I couldn't put an answer together. Please ask again,"
 
 
 class ReviewVerdict(BaseModel):
+    # Claude's structured output keeps this order for required fields:
+    # the working (notes) is written first, before the verdict, and kept
+    # out of the problem lists (which send the draft back).
+    model_config = ConfigDict(json_schema_extra={
+        "required": ["notes", "approved", "missing", "unsupported"]})
+    notes: str = Field(default="", description=(
+        "Your working, briefly: what you checked and found. Problems go"
+        " in missing or unsupported, not here"))
     approved: bool = Field(description="True if the draft can go out as is")
-    missing: list[str] = Field(default_factory=list,
-                               description="What should still be looked up")
-    unsupported: list[str] = Field(default_factory=list,
-                                   description="Claims the results don't back")
+    missing: list[str] = Field(default_factory=list, description=(
+        "Real problems only: what should still be looked up"))
+    unsupported: list[str] = Field(default_factory=list, description=(
+        "Real problems only: claims the results don't back"))
 
 
 class ReviewState(AgentState):
@@ -75,10 +90,51 @@ def turns(messages: list) -> list[list]:
     return [messages[a:b] for a, b in pairwise(bounds)]
 
 
+HELPER = "helper"  # tools/helper.py: its reply, and its lookups
+CALCULATOR = "calculate"  # tools/calculator.py: the sums worked out
+# Each tool result the reviewer sees: the tools' own output cap (a cut
+# below it hid rows, and the reviewer called them unsupported).
+SHOWN = 8000
+
+
 def lookups(turn: list) -> list[str]:
-    """A turn's tool results, each cut to 3,000 characters."""
-    return [f"{m.name}: {m.text[:3000]}" for m in turn
-            if isinstance(m, ToolMessage)]
+    """A turn's tool results, each cut to SHOWN characters. A helper's
+    reply is marked as a claim, followed by its own lookups."""
+    found = []
+    for m in turn:
+        if not isinstance(m, ToolMessage):
+            continue
+        if m.name != HELPER:
+            found.append(f"{m.name}: {m.text[:SHOWN]}")
+            continue
+        found.append(f"helper (another agent's reply: a claim, not"
+                     f" evidence): {m.text[:SHOWN]}")
+        found += [f"helper looked up {lookup[:SHOWN]}"
+                  for lookup in m.artifact or []]
+    return found
+
+
+def number_sources(messages: list, about: str) -> list[str]:
+    """Where an answer's numbers may come from: every tool result in the
+    chat (a helper's lookups, not its reply; the sums the calculator
+    worked out, not the ones it refused), what the person wrote, the
+    chat's summary (it holds the summarised lookups), who they are and
+    today's date. Never a reviewer's note or an earlier answer."""
+    sources = [about, f"{TODAY.isoformat()} {TODAY:%d %B %Y}"]
+    for m in messages:
+        if isinstance(m, ToolMessage):
+            sources += ((m.artifact or []) if m.name in (HELPER, CALCULATOR)
+                        else [m.text])
+        elif isinstance(m, HumanMessage) and not is_review_note(m):
+            sources.append(m.text)
+    return sources
+
+
+def with_unchecked(draft: AIMessage, numbers: list[str]) -> AIMessage:
+    """The draft, with the numbers no tool gave listed under it."""
+    return draft.model_copy(update={"content": (
+        f"{draft.text.rstrip()}\n\nNot found in the records, so check"
+        f" before using: {', '.join(numbers)}.")})
 
 
 def this_run(messages: list) -> tuple[str, list[str], str]:
@@ -118,8 +174,10 @@ class AnswerReview(AgentMiddleware):
 
     def __init__(self, about_asker=None) -> None:
         super().__init__()
+        # json_schema: Claude's structured output, always valid against
+        # ReviewVerdict (forced tool calls once gave a malformed list).
         self.reviewer = chat_model(REVIEW_MODEL).with_structured_output(
-            ReviewVerdict)
+            ReviewVerdict, method="json_schema")
         self.about_asker = about_asker  # context -> the asker's line
 
     def before_agent(self, state, runtime) -> dict:
@@ -131,13 +189,31 @@ class AnswerReview(AgentMiddleware):
         if not isinstance(draft, AIMessage) or draft.tool_calls:
             return None  # not a final draft
         rounds = state.get("run_reviews", 0)
+        hr = for_hr(runtime)
+        limit = HR_REVIEW_ROUNDS if hr else REVIEW_ROUNDS
         if not draft.text.strip():  # empty: one more try, then a fixed reply
-            if rounds < REVIEW_ROUNDS:
+            if rounds < limit:
                 return self.again(rounds, "Your reply was empty: answer the"
                                   " employee's question.")
             return {"messages": [AIMessage(EMPTY_REPLY, name=REVIEWER)],
                     "jump_to": "end"}
-        if rounds >= REVIEW_ROUNDS or answered_by(draft) == BACKUP.name:
+        # Every number from a tool: checked in code, any model's draft.
+        about = self.about_asker(runtime.context) if self.about_asker else ""
+        unchecked = not_found(draft.text,
+                              number_sources(state["messages"], about))
+        if unchecked and rounds < limit:
+            return self.again(rounds, (
+                "Fix your draft, then write your full answer again. They"
+                " never see this note, so don't mention it. These numbers"
+                " are in no tool result: " + ", ".join(unchecked) + "."
+                " Use only numbers the tools gave: work out a sum or day"
+                " count with calculate"
+                + (' (the department tools give the whole company\'s'
+                   ' totals with "All")' if hr else "")
+                + ", or leave the number out."))
+        if unchecked:
+            return {"messages": [with_unchecked(draft, unchecked)]}
+        if rounds >= limit or answered_by(draft) == BACKUP.name:
             return None
         verdict = self.review(state["messages"], runtime)
         if verdict is None or verdict.approved or not (
@@ -166,7 +242,7 @@ class AnswerReview(AgentMiddleware):
                    if earlier else "")
         try:
             return self.reviewer.invoke([
-                SystemMessage(REVIEW_PROMPT),
+                SystemMessage(f"{REVIEW_PROMPT}\n{REVIEW_NUMBERS_CHECKED}"),
                 HumanMessage(f"<employee>{about}</employee>\n{earlier}"
                              f"<question>{question}</question>\n"
                              f"<tool_results>\n{evidence}\n</tool_results>"

@@ -6,11 +6,18 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from conftest import ANANYA, Chat, Down, answer, calls
+from conftest import ANANYA, Chat, Down, Verdict, answer, calls
 
 import ams_agent.tools.hr_cases as cases_mod
 import ams_agent.tools.leave_booking as booking_mod
-from ams_agent.config import BACKUP, MAX_MODEL_CALLS, MAX_TOOL_CALLS
+import ams_agent.middleware.budget as budget_mod
+import ams_agent.middleware.review as review_mod
+from ams_agent.config import (
+    BACKUP,
+    MAX_MODEL_CALLS,
+    MAX_TOKENS,
+    MAX_TOOL_CALLS,
+)
 from ams_agent.db import connect
 from ams_agent.middleware.budget import RunBudget, stopped_by
 from ams_agent.middleware.output_check import CANARY, SAFE_REPLY
@@ -182,25 +189,42 @@ READS = ["get_profile", "get_leave_balance", "get_leave_requests",
          "get_assets", "get_tickets"]
 
 
+# Each read, for the asker (no employee) and by their ID: no repeats.
+LOOKUPS = [(name, who) for who in ({}, {"employee": ANANYA})
+           for name in READS]
+
+
 def test_model_call_budget(chat):
-    chat.ask("Tell me everything",
-             *[calls((name, {})) for name in READS[:MAX_MODEL_CALLS + 1]])
+    chat.ask("Tell me everything", *[
+        calls(lookup) for lookup in LOOKUPS[:MAX_MODEL_CALLS + 1]])
     assert stopped_by(chat.new[-1]) == "model_calls"
     assert len(chat.main.seen) == MAX_MODEL_CALLS
 
 
+def test_a_send_back_is_counted(models, monkeypatch):
+    # The reviewer's send-back skips the after-model hooks still to run:
+    # the call is counted first (BudgetCount), so the limit holds.
+    monkeypatch.setattr(budget_mod, "MAX_MODEL_CALLS", 3)
+    monkeypatch.setattr(review_mod, "chat_model", lambda *a, **k: Verdict(
+        lambda schema: schema(approved=False, missing=["more"])))
+    chat = Chat(models[0])
+    chat.ask("Tell me everything", calls(LOOKUPS[0]), calls(LOOKUPS[1]),
+             answer(), answer("never"))
+    assert stopped_by(chat.new[-1]) == "model_calls"
+    assert len(chat.main.seen) == 3
+
+
 def test_tool_call_budget(chat):
-    chat.ask("Tell me everything",
-             calls(*[(name, {}) for name in READS]), answer())
+    chat.ask("Tell me everything", calls(*LOOKUPS), answer())
     statuses = [m.status for m in chat.tool_results()]
     assert statuses.count("success") == MAX_TOOL_CALLS
-    assert statuses.count("error") == len(READS) - MAX_TOOL_CALLS
+    assert statuses.count("error") == len(LOOKUPS) - MAX_TOOL_CALLS
 
 
 def test_token_budget(chat):
     big = calls(("get_profile", {}))
-    big.usage_metadata = {"input_tokens": 31_000, "output_tokens": 10,
-                          "total_tokens": 31_010}
+    big.usage_metadata = {"input_tokens": MAX_TOKENS, "output_tokens": 10,
+                          "total_tokens": MAX_TOKENS + 10}
     chat.ask("Tell me everything", big, answer("never"))
     assert stopped_by(chat.new[-1]) == "tokens"
 

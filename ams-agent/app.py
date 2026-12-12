@@ -6,9 +6,11 @@ Out: the employee's chat: each step as it finishes, then the answer,
      with thumbs up / down.
 
 How: sign-in fixes who is asking (context.py); each question passes
-limits.py, then runs the agent. A write pauses for Confirm / Cancel.
+limits.py, then runs the agent. A write pauses for Confirm / Cancel. A
+run that stopped half-way finishes first, from its last saved step.
 
 Watch out: dev-only sign-in, no password (production: SSO, st.login).
+One server: a second tab signing in mid-run would finish it twice.
 """
 
 import streamlit as st
@@ -34,6 +36,7 @@ from ams_agent.memory import (
     open_memory,
     pending,
     touch,
+    unfinished,
 )
 from ams_agent.middleware.budget import stopped_by
 from ams_agent.middleware.loop_fingerprint import is_repeat
@@ -175,6 +178,10 @@ def sign_in_screen() -> None:
         question = turns.pop()["question"] if turns else ""
         st.session_state.pending = {
             "ask": ask_again, "turn": {"question": question, "steps": []}}
+    elif (stopped := unfinished(agent(), employee_id)) is not None:
+        if turns:
+            turns.pop()  # shown again as it finishes
+        st.session_state.stopped = stopped
     st.rerun()
 
 
@@ -197,7 +204,10 @@ def run(payload, turn: dict) -> None:
                                           traced=TRACE_APP, session=chat,
                                           tags=("app",),
                                           trace_id=turn.get("trace")),
-                        stream_mode="updates"):
+                        stream_mode="updates",
+                        # Each step saved before the next starts: a
+                        # stopped run resumes after its last finished one.
+                        durability="sync"):
                     for node, change in update.items():
                         if node == "__interrupt__":
                             paused = change[0].value
@@ -229,9 +239,25 @@ def run(payload, turn: dict) -> None:
     st.session_state.turns.append(turn)
 
 
+def finish(question: str) -> None:
+    """A run that stopped half-way: it goes on from its last saved step
+    (None = no new input). Saved steps don't run again; one that ended
+    just before a crash may (its save lost), so writes find their twin."""
+    with st.chat_message("user"):
+        st.markdown(question)
+    run(None, {"question": question,
+               "steps": ["▶️ Resumed from the last saved step"]})
+
+
 def ask(question: str) -> None:
     """A new question: only it is sent; the chat so far is in the
-    agent's checkpointer, under this chat's ID."""
+    agent's checkpointer, under this chat's ID. One that stopped
+    half-way finishes first: a new question after an unanswered tool
+    call would break the chat."""
+    if (stopped := unfinished(agent(),
+                              st.session_state.context.employee_id)) \
+            is not None:
+        finish(stopped)
     with st.chat_message("user"):
         st.markdown(question)
     touch(memory()[0], st.session_state.context.employee_id)
@@ -302,6 +328,8 @@ def chat_screen() -> None:
             st.markdown(for_person(turn["answer"]))
             if "row" in turn:
                 thumbs(turn)
+    if "stopped" in st.session_state:  # found at sign-in
+        finish(st.session_state.pop("stopped"))
     if "pending" in st.session_state:  # a booking waiting for a yes
         confirm_box()
         st.chat_input("Confirm or cancel first", disabled=True)

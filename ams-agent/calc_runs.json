@@ -1,0 +1,31 @@
+[
+ {
+  "id": "Q07",
+  "seconds": 9.2,
+  "agent_cost": 0.0009,
+  "model_calls": 3,
+  "tools": [
+   "get_pay",
+   "search_policies",
+   "calculate"
+  ],
+  "calculate": [
+   "1686000 * 10% = 168600"
+  ],
+  "notes": [],
+  "answer": "Your target bonus is **10% of annual fixed pay**, which comes to **INR 168,600**.\n\n- Your current annual fixed pay is INR 1,686,000 (effective 1 July 2026).\n- Grade L3 has a 10% target under Employee Handbook 9.4.1.\n- The actual payout can range from 0% to 150% of target, based on company results and your rating (9.4.2)."
+ },
+ {
+  "id": "HR",
+  "seconds": 18.8,
+  "agent_cost": 0.003,
+  "model_calls": 2,
+  "tools": [
+   "get_department_leave",
+   "get_department_claims"
+  ],
+  "calculate": [],
+  "notes": [],
+  "answer": "## Year-end review: all departments (as of 16 Nov 2026)\n\nThe leave figures assume all 460 pending requests are approved and nothing else is booked before 31 Dec.\n\n### Leave (annual leave for India, PTO for US)\n\nCompany-wide, 1,085 of 1,200 people will lose days: **8,878.5 days lost**, **6,342 days carried over**, and **15 people settled on leaving** (Employee 3.7 India, 5.4.4 US).\n\n| Department | Head | People losing days | Days lost | Days carried over | Settled on leaving | Pending requests |\n|---|---|---|---|---|---|---|\n| Delivery | AMS-1002 | 282 | 2,336.5 | 1,591 | 2 | 105 |\n| Engineering | AMS-1001 | 623 | 5,226 | 3,440 | 9 | 271 |\n| Finance | AMS-1004 | 25 | 195 | 153 | 2 | 13 |\n| IT and Security | AMS-1006 | 56 | 452.5 | 313 | 1 | 20 |\n| People Operations | AMS-1005 | 29 | 205 | 170.5 | 0 | 9 |\n| Sales | AMS-1003 | 70 | 463.5 | 674.5 | 1 | 42 |\n\n- Carry-over rules: up to 5 India annual days, to use by 31 Mar 2027 (Employee 4.4); up to 10 US PTO days, to use by 30 Jun 2027 (Employee 5.4).\n- The ten people losing the most (15 days each, all India, AMS-1013, 1102, 1413, 1423, 1478, 1561, 1729, 1732, 1977, 2014) are in the tool's list. The tool returned only these ten of the 1,075 people with the same top count, so the full list is needed from the department tool if you want every name.\n\n### Expenses\n\nCompany-wide: 1,599 claims totalling **INR 5,501,440** and **USD 51,899**.\n\n| Department | Claims | Claimed INR | Claimed USD | Breaking rules | Unpaid |\n|---|---|---|---|---|---|\n| Delivery | 559 | 2,186,250 | 5,273 | 1 | 4 |\n| Engineering | 607 | 2,437,910 | 9,945 | 1 | 4 |\n| Finance | 43 | 149,480 | 1,027 | 0 | 1 |\n| IT and Security | 57 | 203,090 | 1,400 | 0 | 0 |\n| People Operations | 42 | 160,520 | 1,324 | 0 | 0 |\n| Sales | 291 | 364,190 | 32,930 | 2 | 9 |\n\n**Claims breaking a rule (4 claims, 5 rule breaches):**\n- **EXP-0006** (AMS-1020): hotel INR 11,000, which is 5,500 a night against the L2 Delhi NCR limit of 4,500 (Finance 3.5.1). Still submitted and unpaid.\n- **EXP-0001** (AMS-1031): hotel USD 420, which is 210 a night against the L3 Dallas limit of 180 (Finance 3.5.2). Also submitted 50 days after the trip, so it needs department head approval (Finance 3.8.3).\n- **EXP-0002** (AMS-1031): daily allowance USD 180, submitted 50 days after the trip, so it needs department head approval (Finance 3.8.3).\n- **EXP-0003** (AMS-1016): taxi INR 1,850, submitted 104 days after the expense. Over 90 days, so it cannot be paid (Finance 3.8.3).\n\n**Unpaid claims (18):** The oldest is EXP-0006, waiting 25 days. Several approved claims have waited 16–20 days, including EXP-0670 to EXP-0672 (AMS-1975), EXP-1141 to EXP-1143 (AMS-1404) and EXP-0640 to EXP-0642 (AMS-1206). The tool doesn't say why these are unpaid, so check with Finance before chasing them.\n\n**Not checked by the tool:** rules that need reading a claim's description, such as minibar or alcohol (Finance 4.6.2). These need a manual review."
+ }
+]

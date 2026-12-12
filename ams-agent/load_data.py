@@ -2,8 +2,8 @@
 
 In:  uv run python load_data.py; or build(path) (the eval runner).
 Out: data/hr.sqlite, rebuilt each time, plus a holidays table read
-     from the Employee Handbook and an empty hr_cases table; prints
-     each row count.
+     from the Employee Handbook, and empty hr_cases and outbox tables;
+     prints each row count.
 
 How: each column's type comes from its values; the CSVs stay the
 source of truth. A unique index refuses duplicate leave requests.
@@ -95,6 +95,14 @@ def build(target) -> None:
             " employee_id TEXT, topic TEXT, summary TEXT, status TEXT,"
             " opened_on TEXT, closed_on TEXT, closed_by TEXT,"
             " resolution TEXT)")
+        # Messages sent after a Confirm (tools/send_review.py): empty at
+        # start; one per kind, year, department and person, so a second
+        # send (a retry, a resume) finds the first.
+        con.execute(
+            "CREATE TABLE outbox (message_id TEXT PRIMARY KEY, kind TEXT,"
+            " year INTEGER, department TEXT, to_employee TEXT,"
+            " subject TEXT, body TEXT, sent_on TEXT, sent_by TEXT,"
+            " UNIQUE (kind, year, department, to_employee))")
         con.execute(
             "CREATE UNIQUE INDEX one_request_per_leave ON leave_requests"
             " (employee_id, leave_type, start_date, end_date)"

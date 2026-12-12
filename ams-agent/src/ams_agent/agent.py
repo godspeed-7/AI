@@ -14,7 +14,6 @@ Watch out: without memory.py's checkpointer, chats live in memory.
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     ModelRequest,
-    SummarizationMiddleware,
     ToolRetryMiddleware,
     dynamic_prompt,
 )
@@ -34,22 +33,28 @@ from ams_agent.config import (
     TOOLS_FROM_MCP,
 )
 from ams_agent.context import Context, about_asker
-from ams_agent.memory import preferences
-from ams_agent.middleware.budget import brakes
+from ams_agent.memory import PREFERENCES_KEY, ChatPreferences
+from ams_agent.middleware.budget import BudgetCount, brakes
 from ams_agent.middleware.loop_fingerprint import LoopFingerprint
 from ams_agent.middleware.output_check import PromptLeakCheck
 from ams_agent.middleware.personal_data import PersonalData
 from ams_agent.middleware.resilience import recovery
 from ams_agent.middleware.review import AnswerReview
 from ams_agent.middleware.router import Router
+from ams_agent.middleware.summary import ChatSummary
 from ams_agent.middleware.topic_guard import TopicGuard
+from ams_agent.middleware.todo_list import HrTodoList
 from ams_agent.models import chat_model
 from ams_agent.permissions import offer_by_role
-from ams_agent.pii import VAULT_KEY
-from ams_agent.prompts import PII_NOTE, SYSTEM_PROMPT
+from ams_agent.policy import PolicyCheck
+from ams_agent.prompts import SYSTEM_PROMPT
 from ams_agent.tools.records import (
     CHANGES_DATA,
+    DEPARTMENT_TOOLS,
     HANDOVER_TOOLS,
+    HELPER_TOOLS,
+    MATH_TOOLS,
+    SEND_TOOLS,
     TOOLS,
     WRITE_TOOLS,
 )
@@ -57,18 +62,19 @@ from ams_agent.tools.records import (
 
 @dynamic_prompt
 def with_asker(request: ModelRequest) -> str:
-    """The fixed prompt, then who is asking (from the trusted context),
-    what they asked to be remembered (memory.py) and, if anything was
-    hidden in this chat, what the placeholders are."""
-    context = request.runtime.context
-    prompt = f"{SYSTEM_PROMPT}\n\n{about_asker(context)}"
-    if kept := preferences(request.runtime.store, context.employee_id):
-        prompt += ("\nThey asked you to remember: "
+    """The fixed prompt, then who is asking (from the trusted context)
+    and what they had asked to be remembered when this chat started
+    (memory.py). The same all chat: Claude ties a chat's earlier
+    thinking to the exact prompt, so a change would fail the next call
+    (a 400) and the backup would answer the rest of the chat."""
+    prompt = f"{SYSTEM_PROMPT}\n\n{about_asker(request.runtime.context)}"
+    if kept := request.state.get(PREFERENCES_KEY):
+        prompt += ("\nWhen this chat started, they had asked you to"
+                   " remember: "
                    + ", ".join(f"{k} = {v}" for k, v in kept.items())
-                   + ". Follow it; if they ask what you remember about"
-                   " them, it is exactly this.")
-    if request.state.get(VAULT_KEY):  # something was hidden in this chat
-        prompt += f"\n{PII_NOTE}"
+                   + ". Follow it unless they change it in this chat; if"
+                   " they ask what you remember about them, it is this,"
+                   " with any change made in this chat.")
     return prompt
 
 
@@ -99,7 +105,8 @@ def agent_tools(from_mcp: bool) -> list:
         return TOOLS
     # Imported only when used: off, the MCP client never loads.
     from ams_agent.tools.mcp_client import read_tools_from_mcp
-    return [*read_tools_from_mcp(), *HANDOVER_TOOLS, *WRITE_TOOLS]
+    return [*read_tools_from_mcp(), *DEPARTMENT_TOOLS, *HELPER_TOOLS,
+            *MATH_TOOLS, *HANDOVER_TOOLS, *WRITE_TOOLS, *SEND_TOOLS]
 
 
 def build_agent(fallback: bool = True, checkpointer=None, store=None,
@@ -118,19 +125,24 @@ def build_agent(fallback: bool = True, checkpointer=None, store=None,
         context_schema=Context,  # the prompt: with_asker, below
         middleware=[
             *brakes(),  # first: the clock starts before the guard
+            # Every tool call, first: allow, ask or deny, then logged.
+            PolicyCheck(),
             LoopFingerprint(),  # outside the tool retry: sees its result
             # Before any model or trace step sees the question.
             PersonalData(),
             TopicGuard(fallback),  # an off-topic question ends here
             # Off by default: every question sees every tool.
             *([Router(fallback)] if routing else []),
-            # A long chat: its old part becomes a summary.
-            SummarizationMiddleware(
+            # A long chat: its old part becomes a summary (the kept
+            # replies lose their thinking: middleware/summary.py).
+            ChatSummary(
                 chat_model(SUMMARY, name="summary"),
                 trigger=("tokens", SUMMARY_AT_TOKENS),
                 keep=("messages", SUMMARY_KEEP_MESSAGES)),
+            ChatPreferences(),  # read once, as the chat starts
             with_asker,  # before every model call
             offer_by_role,  # the tools this asker's roles may use
+            HrTodoList(),  # HR's to-do list, for department-wide work
             *recovery(fallback),  # retry, backup model, circuit breaker
             # Prompt caching. Inside recovery, so it sees the model that
             # actually answers; it does nothing on the backup (not Claude).
@@ -146,6 +158,9 @@ def build_agent(fallback: bool = True, checkpointer=None, store=None,
                          tools=sorted(CHANGES_DATA)),
             AnswerReview(about_asker),  # a second look at each draft
             PromptLeakCheck(SYSTEM_PROMPT),  # after the answer
+            # Last, so its after-model hook runs first: a send-back
+            # (AnswerReview) can't skip counting the call and its tokens.
+            BudgetCount(),
         ],
         # Each chat's state, so a booking can pause for Confirm and resume;
         # the app's is on disk (memory.py), so it survives restarts.

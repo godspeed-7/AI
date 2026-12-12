@@ -2,19 +2,23 @@
 
 In:  open_memory() once per app; chat_id(employee_id) at sign-in.
 Out: the checkpointer (chats, data/chats.sqlite), the store
-     (preferences), the preference tools, history(), hidden_values(),
+     (preferences), the preference tools, ChatPreferences (read once
+     per chat), history(), hidden_values(), pending(), unfinished(),
      delete_old_chats().
 
 How: one chat per person, its ID from sign-in (nobody opens another's);
-only ALLOWED preferences are kept; old chats deleted (CHAT_KEEP_DAYS).
+each step of a run is saved, so a stopped run can finish later; only
+ALLOWED preferences are kept; old chats deleted (CHAT_KEEP_DAYS).
 
 Watch out: two tabs as the same person share one chat.
 """
 
 import sqlite3
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Annotated, Literal, NotRequired
 
+from langchain.agents.middleware import AgentMiddleware, AgentState
+from langchain.agents.middleware.types import PrivateStateAttr
 from langchain.messages import AIMessage, HumanMessage
 from langchain.tools import ToolRuntime, tool
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -26,6 +30,7 @@ from ams_agent.pii import VAULT_KEY, restore
 
 # The only preferences kept across chats, and their allowed values.
 ALLOWED = {"answer_style": ("short", "detailed")}
+PREFERENCES_KEY = "chat_preferences"  # as the chat started, in its state
 
 
 def chat_id(employee_id: str) -> str:
@@ -87,6 +92,12 @@ def hidden_values(agent, employee_id: str) -> dict[str, str]:
     return (state.values.get(VAULT_KEY) or {}) if state else {}
 
 
+def _typed(m) -> bool:
+    """A question the person typed (not a reviewer note or a summary)."""
+    return (isinstance(m, HumanMessage) and not m.name
+            and not m.additional_kwargs.get("lc_source"))
+
+
 def history(agent, employee_id: str) -> list[dict]:
     """The saved chat as questions and answers (steps aren't kept),
     with the real values back in place of the placeholders."""
@@ -95,8 +106,7 @@ def history(agent, employee_id: str) -> list[dict]:
     vault = (state.values.get(VAULT_KEY) or {}) if state else {}
     turns = []
     for m in state.values.get("messages", []) if state else []:
-        if isinstance(m, HumanMessage) and not m.name and \
-                not m.additional_kwargs.get("lc_source"):
+        if _typed(m):
             turns.append({"question": restore(m.text, vault), "steps": [],
                           "answer": ""})
         elif isinstance(m, AIMessage) and m.text.strip() and turns:
@@ -114,12 +124,49 @@ def pending(agent, employee_id: str):
     return interrupts[0].value if interrupts else None
 
 
+def unfinished(agent, employee_id: str) -> str | None:
+    """The question of a run that stopped half-way (the app restarted,
+    or the person asked again while it ran), or None. Not one waiting
+    for Confirm (pending), nor one that failed: the person saw the
+    error, and asking again starts afresh."""
+    state = agent.get_state({"configurable":
+                             {"thread_id": chat_id(employee_id)}})
+    if (not state or not state.next or state.interrupts
+            or any(task.error for task in state.tasks)):
+        return None
+    vault = state.values.get(VAULT_KEY) or {}
+    asked = [m for m in state.values.get("messages", []) if _typed(m)]
+    return restore(asked[-1].text, vault) if asked else ""
+
+
 def preferences(store, employee_id: str) -> dict:
     """What the person asked the assistant to remember."""
     if store is None:
         return {}
     return {item.key: item.value["value"]
             for item in store.search(("preferences", employee_id))}
+
+
+class ChatPreferencesState(AgentState):
+    # PREFERENCES_KEY. Kept with the chat (checkpointer), never in the
+    # agent's output.
+    chat_preferences: NotRequired[Annotated[dict[str, str],
+                                            PrivateStateAttr]]
+
+
+class ChatPreferences(AgentMiddleware):
+    """The preferences as they were when the chat started, kept with it:
+    the prompt (agent.py) reads these, so it stays the same all chat.
+    One saved or forgotten later shows in this chat through the tool's
+    reply, and in the prompt from the next chat."""
+
+    state_schema = ChatPreferencesState
+
+    def before_agent(self, state, runtime) -> dict | None:
+        if PREFERENCES_KEY in state:
+            return None
+        return {PREFERENCES_KEY: preferences(runtime.store,
+                                             runtime.context.employee_id)}
 
 
 @tool(parse_docstring=True)
